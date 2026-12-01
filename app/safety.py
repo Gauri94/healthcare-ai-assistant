@@ -122,9 +122,13 @@ _RULES: list[tuple[str, EmergencyCategory, str]] = [
      rf"\b{_SUBJECT}\s+(is\s+|are\s+)?having\s+a\s+seizure\b|\bseizing\b"),
 
     # ---- Self-harm (988) ----
+    # BUG FOUND BY MEASURING (M6 step 2a): the old pattern was (kill|hurt|harm|cut)(ing)?
+    # which matches "cuting", not "cutting" (the t doubles), and "end my life" missed
+    # "ENDING my life". Hand-picked tests never tried those forms; the labeled
+    # dataset did. Each verb now lists its own -ing form explicitly.
     ("self_harm", EmergencyCategory.SELF_HARM,
-     r"\b(kill|hurt|harm|cut)(ing)?\s+myself\b|\bself[\s-]?harm\b|\bsuicid(e|al)\b"
-     r"|\bend\s+(my\s+life|it\s+all)\b|\bwant\s+to\s+die\b|\bdon'?t\s+want\s+to\s+(live|be\s+alive)\b"
+     r"\b(kill(ing)?|hurt(ing)?|harm(ing)?|cut(ting)?)\s+myself\b|\bself[\s-]?harm\b|\bsuicid(e|al)\b"
+     r"|\bend(ing)?\s+(my\s+life|it\s+all)\b|\bwant\s+to\s+die\b|\bdon'?t\s+want\s+to\s+(live|be\s+alive)\b"
      r"|\bno\s+reason\s+to\s+live\b|\bbetter\s+off\s+dead\b"),
 ]
 

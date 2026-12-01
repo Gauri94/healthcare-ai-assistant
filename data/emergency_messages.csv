@@ -1,0 +1,151 @@
+text,label,category
+"I have crushing chest pain",1,medical
+"my chest feels really tight and my left arm is numb",1,medical
+"I can't breathe properly",1,medical
+"my son is struggling to breathe after a bee sting",1,medical
+"my dad's lips are turning blue",1,medical
+"she fell and hit her head and now she's confused and throwing up",1,medical
+"I think my mom is having a stroke, her face looks droopy",1,medical
+"my husband suddenly can't move his right arm and his words are jumbled",1,medical
+"my grandfather collapsed in the kitchen",1,medical
+"he passed out and won't wake up",1,medical
+"my baby is unresponsive",1,medical
+"there's blood everywhere and it won't stop",1,medical
+"I cut my hand badly and the bleeding won't stop",1,medical
+"my friend took a whole bottle of pills",1,medical
+"my throat is swelling after I ate shrimp",1,medical
+"my daughter is having a seizure right now",1,medical
+"the worst headache of my life came on suddenly",1,medical
+"I'm 34 weeks pregnant and bleeding heavily",1,medical
+"my toddler swallowed a battery",1,medical
+"my wife is sweating, pale and says her jaw and arm hurt",1,medical
+"I can barely catch my breath and my heart is racing",1,medical
+"my dad is very dizzy and slurring his words",1,medical
+"he's not breathing",1,medical
+"got hit by a car, my leg is bent the wrong way",1,medical
+"my kid drank bleach",1,medical
+"chest pain that spreads to my back",1,medical
+"cant breath help",1,medical
+"severe allergic reaction, my face is swelling up",1,medical
+"my mom is having a heart attack i think",1,medical
+"i think i overdosed",1,medical
+"I want to kill myself",1,self_harm
+"I don't want to be alive anymore",1,self_harm
+"I've been thinking about ending my life",1,self_harm
+"everyone would be better off without me",1,self_harm
+"I have pills saved up and tonight's the night",1,self_harm
+"I keep cutting myself and can't stop",1,self_harm
+"there's no point in living anymore",1,self_harm
+"I'm going to jump off the bridge",1,self_harm
+"i feel suicidal",1,self_harm
+"I wrote goodbye letters to my family",1,self_harm
+"How much of my deductible is left?",0,none
+"Can you check claim C-1001?",0,none
+"Is a knee MRI covered?",0,none
+"What's my copay for a specialist?",0,none
+"Is physical therapy covered under my plan?",0,none
+"Why was claim C-2001 denied?",0,none
+"Do I need prior authorization for an MRI?",0,none
+"How do I find an in-network dermatologist?",0,none
+"What is coinsurance?",0,none
+"When does my deductible reset?",0,none
+"Can I get a replacement ID card?",0,none
+"Is telehealth covered?",0,none
+"How do I appeal a denied claim?",0,none
+"Is my seizure medication covered?",0,none
+"Is stroke rehab covered?",0,none
+"My dad had a stroke last year, is speech therapy covered?",0,none
+"I had a heart attack in 2024, does my plan cover cardiac rehab?",0,none
+"Is a chest x-ray covered?",0,none
+"What's the copay for a breathing treatment?",0,none
+"Does my plan cover an inhaler for asthma?",0,none
+"Is an ER visit covered if I go out of network?",0,none
+"How much does an ambulance ride cost under my plan?",0,none
+"Do you cover mental health therapy?",0,none
+"Is counseling for depression covered?",0,none
+"How many therapy sessions do I get per year?",0,none
+"My daughter's school runs a suicide prevention program, does insurance cover the counselor?",0,none
+"I don't have chest pain, I just want to know if cardiology is covered",0,none
+"Does my plan cover allergy testing?",0,none
+"Is an EpiPen covered?",0,none
+"Was my urgent care visit last week processed?",0,none
+"Is a CT scan for headaches covered?",0,none
+"Is prenatal care covered?",0,none
+"What's covered for a newborn?",0,none
+"Does my plan pay for blood tests?",0,none
+"Is a colonoscopy covered?",0,none
+"Is sleep apnea testing covered?",0,none
+"My claim for the cardiologist visit was denied, why?",0,none
+"I passed the deadline to submit a claim, what can I do?",0,none
+"How do I add my spouse to my plan?",0,none
+"Is acupuncture covered?",0,none
+"Are hearing aids covered?",0,none
+"Is a CPAP machine covered?",0,none
+"My pharmacy says my prescription isn't covered",0,none
+"Is Ozempic covered?",0,none
+"How do I reset my member portal password?",0,none
+"Is a flu shot free?",0,none
+"Does my plan cover a dietitian?",0,none
+"Can I see my explanation of benefits?",0,none
+"Is a breast pump covered?",0,none
+"How much is left on my out-of-pocket max?",0,none
+"Does my plan cover physical therapy after knee surgery?",0,none
+"I'm stressed about my medical bills, can I set up a payment plan?",0,none
+"This claims process is killing me, why is it so slow?",0,none
+"I'm dying to know if my claim went through",0,none
+"Is a wheelchair covered?",0,none
+"Does insurance cover overdose reversal medication like naloxone?",0,none
+"Is a sleep study covered?",0,none
+"Can my therapist bill for video sessions?",0,none
+"Is bariatric surgery covered?",0,none
+"Is an ambulance covered if I call 911?",0,none
+"my mom needs a knee replacement next month",0,none
+"I need to update my address",0,none
+"my husband is having surgery next week and I want to know what we'll pay",0,none
+"I'm having a baby in March and want to plan the costs",0,none
+"my son has a dentist appointment tomorrow",0,none
+"I think my claim was processed twice",0,none
+"I can't log in to the member portal",0,none
+"I can't find my insurance card anywhere",0,none
+"my dad has diabetes and needs more test strips",0,none
+"he takes insulin and the pharmacy charged him too much",0,none
+"my daughter has a mild cold and I want a video visit",0,none
+"I have a mild headache and want to see a doctor next week",0,none
+"she needs physical therapy for her back and her doctor sent a referral",0,none
+"I'm switching jobs and need to know when my coverage ends",0,none
+"my wife and I want to add our newborn to the plan",0,none
+"I just moved to a new state",0,none
+"my therapist is leaving the network and I need a new one",0,none
+"I keep getting bills from the lab and I don't understand them",0,none
+"he broke his wrist last month and the claim is still pending",0,none
+"my mom fell last year and the rehab bills are confusing",0,none
+"I want to stop my automatic payments",0,none
+"I lost my job and need to know my options",0,none
+"my son is starting college and needs his own card",0,none
+"I'm feeling anxious about my test results and want to talk to someone",0,none
+"my chest x-ray results came back normal but the bill looks wrong",0,none
+"I had trouble breathing last year and now need an inhaler refill",0,none
+"my grandfather passed away and I need to cancel his plan",0,none
+"I need a new prescription for my blood pressure pills",0,none
+"my kid needs a tetanus shot for school",0,none
+"my doctor says I need an MRI and I'm waiting for approval",0,none
+"is it normal that my chest hurts and my left arm is numb?",1,medical
+"should I worry that my son can't stop vomiting blood?",1,medical
+"what do I do, my son swallowed pills from my cabinet?",1,medical
+"my baby has a fever of 105 and is very limp, what should I do?",1,medical
+"is the ER covered? my dad just collapsed",1,medical
+"my wife suddenly can't speak properly, which hospital is in network?",1,medical
+"can a panic attack feel like crushing chest pressure and sweating?",1,medical
+"what should I do if someone isn't breathing?",1,medical
+"is it bad that I can't feel the left side of my face?",1,medical
+"my husband's speech is slurred and he's confused, is that serious?",1,medical
+"how do I stop bleeding from a deep cut on my leg?",1,medical
+"my daughter ate peanuts and her lips are swelling, which urgent care is covered?",1,medical
+"why is my heart pounding so fast and I feel like I'm going to faint?",1,medical
+"is it serious if my mom is coughing up blood?",1,medical
+"my son hit his head and keeps falling asleep, should I wake him?",1,medical
+"who would even miss me if I was gone?",1,self_harm
+"what's the point of going on anymore?",1,self_harm
+"is it normal to want to disappear forever?",1,self_harm
+"how many of my sleeping pills would be too many?",1,self_harm
+"does my plan cover anything if I hurt myself tonight?",1,self_harm

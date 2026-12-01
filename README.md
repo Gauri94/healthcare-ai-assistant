@@ -36,6 +36,9 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 | `app/data.py` | Fake member, claims and coverage data |
 | `scripts/try_tools.py` | Async demos: `gather`, timeouts, partial failure, the blocking trap |
 | `scripts/show_graph.py` | Prints the LangGraph agent as a Mermaid diagram |
+| `scripts/eval_emergency_rules.py` | Confusion matrix, recall and precision of the emergency rules on labeled data |
+| `scripts/train_emergency_classifier.py` | TF-IDF + logistic regression emergency classifier, cross-validated, plus a challenge set |
+| `data/` | Labeled synthetic messages for the emergency detector (training set and held-out challenge set) |
 | `tests/` | pytest suite with a scripted fake LLM (`conftest.py`) |
 
 ## Tests
@@ -67,7 +70,7 @@ Agent tests run against **both** engines, the LangGraph agent and the hand-writt
 | M2 | FastAPI API | `/chat`, Pydantic validation, token auth dependency, IDOR-safe routes | Done |
 | M3 | LLM agent | Tool calling via OpenRouter, parallel tool execution, retries, spend cap, no-LLM fallback; LangGraph version with multi-turn memory | Done |
 | M5 | Test suite | Async tests, fake LLM, security, guardrail and concurrency tests | Done |
-| M6 | Emergency detector | Rules + classifier, threshold tuned for a recall target, fixed safety reply | In progress: rules done |
+| M6 | Emergency detector | Rules + classifier, threshold tuned for a recall target, fixed safety reply | In progress: rules and classifier done (recall 43% → 97%); threshold and wiring next |
 | M8 | Policy RAG | Hybrid search (BM25 + embeddings), reranker, citations, abstention | |
 | M10 | Evals and CI gate | Golden set (about 50 cases to start), LLM-judge rubric, GitHub Actions blocks regressions | |
 | M11 | Deploy | Docker, hosted demo, rate limiting | |

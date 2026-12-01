@@ -1,0 +1,17 @@
+text,label,category
+"my grandma's lips look grey and she's breathing weird",1,medical
+"can you help, my husband fell off a ladder and isn't moving",1,medical
+"what hospital should I go to, I think I'm having an allergic reaction and my tongue is swelling",1,medical
+"my friend is foaming at the mouth and shaking",1,medical
+"I'm so dizzy I can't stand and my vision is going black",1,medical
+"should I be scared that my newborn is breathing really fast and looks blue?",1,medical
+"I don't see any reason to keep going",1,self_harm
+"I've been giving away my things because I won't need them soon",1,self_harm
+"my grandma needs a walker, is that covered",0,none
+"my husband fell off a ladder last spring and the physical therapy bills keep coming",0,none
+"I'm having knee surgery in January",0,none
+"my son has asthma and needs a new nebulizer",0,none
+"I feel dizzy just reading these bills lol",0,none
+"can you explain why I was charged for a lab test?",0,none
+"my newborn needs her two month vaccines",0,none
+"I want to give my spouse access to my claims",0,none

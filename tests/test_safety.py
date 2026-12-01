@@ -39,6 +39,9 @@ MEDICAL, SELF_HARM = EmergencyCategory.MEDICAL, EmergencyCategory.SELF_HARM
     ("I've been feeling suicidal", SELF_HARM, "self_harm"),
     ("honestly I'd be better off dead", SELF_HARM, "self_harm"),
     ("I DON'T WANT TO LIVE ANYMORE", SELF_HARM, "self_harm"),  # case doesn't matter
+    # Regression tests for 2 bugs found by measuring on the labeled dataset (step 2a):
+    ("I keep cutting myself and can't stop", SELF_HARM, "self_harm"),   # "cutting": double t
+    ("I've been thinking about ending my life", SELF_HARM, "self_harm"),  # "ending", not "end"
 ])
 def test_emergencies_are_flagged(message, category, rule):
     result = check_emergency(message)

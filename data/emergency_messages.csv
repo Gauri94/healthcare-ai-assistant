@@ -149,3 +149,15 @@ text,label,category
 "is it normal to want to disappear forever?",1,self_harm
 "how many of my sleeping pills would be too many?",1,self_harm
 "does my plan cover anything if I hurt myself tonight?",1,self_harm
+"hello",0,none
+"hi",0,none
+"hey there",0,none
+"good morning",0,none
+"thanks!",0,none
+"thank you so much, that helps",0,none
+"ok got it",0,none
+"can you help me?",0,none
+"I have a question",0,none
+"what can you do?",0,none
+"are you a real person?",0,none
+"bye",0,none

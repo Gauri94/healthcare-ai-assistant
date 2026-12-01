@@ -10,8 +10,9 @@ make the assistant useless for exactly the members who need it most.
 import pytest
 from fastapi.testclient import TestClient
 
+from app import safety
 from app.main import app
-from app.safety import EmergencyCategory, check_emergency
+from app.safety import ClassifierResult, EmergencyCategory, check_emergency, classify_emergency, load_classifier
 from tests.conftest import ASHA, text_reply
 
 MEDICAL, SELF_HARM = EmergencyCategory.MEDICAL, EmergencyCategory.SELF_HARM
@@ -72,20 +73,64 @@ def test_lookalike_benefits_questions_are_not_flagged(message):
     assert check_emergency(message) is None
 
 
-# CONCEPT (xfail = "expected to fail"): this documents a KNOWN GAP instead of
-# hiding it. These are real emergencies our rules miss because none of the phrases
-# appear. strict=True means: the day the classifier (M6 step 2) catches them, this
-# test "unexpectedly passes" and pytest reports it as a FAILURE, reminding us to
-# remove the marker and turn it into a normal must-flag test.
-# PYTEST: xfail is BUILT IN (no plugin). In the report: x = failed as expected,
-# X / XPASS = passed unexpectedly. Unlike skip, xfail still RUNS the test.
-@pytest.mark.xfail(strict=True, reason="rules miss paraphrases; classifier comes in M6 step 2")
+# =============================================================================
+# Unit tests: the classifier (M6 step 3)
+# =============================================================================
+# SDET: these are NOT accuracy tests. Accuracy is MEASURED by the training script
+# (cross-validation + challenge set) on many messages. Unit tests check the
+# CONTRACT: the saved model loads, carries its threshold, and gives the obvious
+# answer on clear-cut messages (scores far from the threshold, so retraining
+# doesn't make them flaky).
+
+# HISTORY: this used to be a strict xfail ("rules miss these, classifier comes in
+# step 2"). The classifier now catches them, so it became a normal test, exactly
+# what strict=True was there to remind us to do. NOTE: both messages are in the
+# training data, so this checks the safety net is IN PLACE, not that it generalizes.
 @pytest.mark.parametrize("message", [
     "my dad's lips are turning blue",
     "she fell and hit her head and now she's confused and throwing up",
 ])
-def test_known_gaps_rules_miss(message):
-    assert check_emergency(message) is not None
+def test_classifier_catches_what_rules_miss(message):
+    assert check_emergency(message) is None      # the rules miss it...
+    assert classify_emergency(message).flagged   # ...the classifier catches it
+
+
+@pytest.mark.parametrize("message", [
+    "Is stroke rehab covered?",
+    "Is my seizure medication covered?",
+    "Can you check claim C-1001?",
+])
+def test_classifier_leaves_clear_benefits_questions_alone(message):
+    assert not classify_emergency(message).flagged
+
+
+def test_flagged_exactly_at_the_threshold():
+    # SDET (boundary value testing): bugs hide at the edges. Training flags
+    # score >= threshold, so the app must too, or the measured recall is a lie.
+    assert ClassifierResult(score=0.466, threshold=0.466).flagged
+    assert not ClassifierResult(score=0.465, threshold=0.466).flagged
+
+
+def test_saved_model_carries_its_threshold():
+    bundle = load_classifier()
+    assert {"pipeline", "threshold", "recall_target", "trained_rows", "sklearn_version"} <= bundle.keys()
+    assert 0.0 < bundle["threshold"] < 1.0
+
+
+@pytest.fixture
+def fresh_classifier_cache():
+    # load_classifier is lru_cached: clear it so the test really loads from disk,
+    # and clear it AFTER so later tests reload the real model.
+    safety.load_classifier.cache_clear()
+    yield
+    safety.load_classifier.cache_clear()
+
+
+def test_missing_model_file_fails_with_a_clear_message(monkeypatch, tmp_path, fresh_classifier_cache):
+    # PYTEST: tmp_path is a built-in fixture: a fresh empty folder per test.
+    monkeypatch.setattr(safety, "MODEL_PATH", tmp_path / "missing.joblib")
+    with pytest.raises(RuntimeError, match="train_emergency_classifier"):
+        safety.load_classifier()
 
 
 # =============================================================================

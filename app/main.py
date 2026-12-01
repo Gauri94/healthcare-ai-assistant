@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from app import graph_agent, llm_agent
 from app.auth import CurrentMember
 from app.config import get_settings
-from app.safety import check_emergency
+from app.safety import check_emergency, load_classifier
 from app.schemas import ChatRequest, ChatResponse, ClaimOut, CoverageOut, DeductibleOut
 from app.tools import ToolError, check_coverage, get_claim_status, get_deductible, run_tool
 
@@ -32,11 +32,17 @@ logger = logging.getLogger(__name__)
 # CONCEPT (FastAPI): a LIFESPAN function runs setup code before the server starts
 # taking requests (before `yield`) and cleanup code when it shuts down (after
 # `yield`). Typical uses: open/close DB pools and HTTP clients, load ML models
-# into memory once (we'll load the router and emergency models here in M6/M7).
+# into memory once.
 # PYTHON: @asynccontextmanager turns an async generator (a function with `yield`)
 # into an `async with`-style context manager, which is what FastAPI expects.
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+    # M6: load the emergency classifier ONCE, before the first request.
+    #   - FAIL FAST: if the model file is missing, the server refuses to start with
+    #     a clear message. Much better than discovering it on a member's chat, or
+    #     silently running without part of the safety layer.
+    #   - the first member doesn't wait for the file to load.
+    load_classifier()
     yield                              # the server runs while we're paused here
     await llm_agent.close_client()     # shutdown: close LLM connections cleanly
 

@@ -22,20 +22,28 @@ THE STORY OF THIS DATASET (a great interview story, it really happened):
 
 from pathlib import Path
 
+import joblib
 import numpy as np
 import pandas as pd
+import sklearn
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import precision_recall_curve
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from sklearn.pipeline import Pipeline
 
-from app.safety import check_emergency
+from app.safety import MODEL_PATH, check_emergency
 from scripts.eval_emergency_rules import report
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
-# The default cutoff: score >= 0.5 means "emergency". Step 3 tunes this for recall.
-THRESHOLD = 0.5
+# CONCEPT (choose the GOAL first, then the threshold): for a safety check we decide
+# up front how many emergencies we must catch, then let the data tell us the
+# threshold. 0.98 = "catch at least 98% of the emergencies in our labeled data".
+# Why not 100%? Hitting 100% here means squeezing the threshold down to just below
+# ONE specific message's score, fitted to that message rather than learned, and it
+# would flag about HALF of the normal messages (see the tradeoff table this prints).
+RECALL_TARGET = 0.98
 
 
 def build_pipeline() -> Pipeline:
@@ -99,6 +107,26 @@ def rules_predict(texts: pd.Series) -> pd.Series:
     return texts.apply(lambda text: 1 if check_emergency(text) else 0)
 
 
+def choose_threshold(y_true: np.ndarray, scores: np.ndarray, recall_target: float) -> float:
+    """The HIGHEST threshold that still catches at least `recall_target` of emergencies."""
+    # SKLEARN (Hands-On ML ch. 3): precision_recall_curve tries EVERY possible
+    # threshold (each distinct score) and returns 3 lined-up arrays:
+    #     thresholds  [0.31,  0.35, ..., 0.45,  0.50, ...]
+    #     recall      [1.00,  1.00, ..., 0.98,  0.97, ...]   (goes DOWN as threshold goes up)
+    #     precision   [0.46,  0.51, ..., 0.66,  0.78, ...]   (mostly goes UP)
+    # recall has ONE extra value at the end (recall 0, "flag nothing", no threshold),
+    # so recall[:-1] (all but the last) lines up with thresholds one-to-one.
+    # We don't need precision here, so `_` throws it away (PYTHON convention).
+    _, recall, thresholds = precision_recall_curve(y_true, scores)
+
+    # NUMPY: recall[:-1] >= target gives True/False per threshold; thresholds[mask]
+    # keeps only the thresholds where it's True; .max() picks the highest.
+    # WHY THE HIGHEST: every threshold in that list meets the recall goal, and a
+    # HIGHER threshold flags fewer messages, so it has the fewest false alarms.
+    meets_target = recall[:-1] >= recall_target
+    return float(thresholds[meets_target].max())
+
+
 def main() -> None:
     train = pd.read_csv(DATA_DIR / "emergency_messages.csv")
     challenge = pd.read_csv(DATA_DIR / "emergency_challenge.csv")
@@ -149,16 +177,49 @@ def main() -> None:
     proba = np.asarray(cross_val_predict(build_pipeline(), train["text"].to_numpy(), y, cv=cv, method="predict_proba"))
     scores = proba[:, 1]
 
-    # NUMPY: scores >= THRESHOLD gives True/False per message (vectorized, like
-    # pandas); .astype(int) turns True/False into 1/0.
-    clf_pred = pd.Series((scores >= THRESHOLD).astype(int), index=train.index)
     rules_pred = rules_predict(train["text"])
+    report("Rules alone (cross-validation data)", y, rules_pred)
+
+    # =========================================================================
+    # Part 1b (M6 step 3): CHOOSE THE THRESHOLD from the cross-validation scores
+    # =========================================================================
+    # CONCEPT: the classifier gives a SCORE (0..1); the threshold turns it into a
+    # yes/no. 0.5 is just sklearn's default, not a decision anyone made for us.
+    # Lower threshold -> flags more -> catches more emergencies (recall UP) but more
+    # false alarms (precision DOWN). That's the ch. 3 PRECISION/RECALL TRADEOFF.
+    #
+    # One SCORE for the whole detector (rules OR classifier): if a rule fires, the
+    # message is flagged no matter what, so we give it score 1.0; otherwise it's
+    # the classifier's score. np.maximum picks the bigger number, row by row:
+    #     rules 1, classifier 0.30 -> 1.00   (rule fired: always flagged)
+    #     rules 0, classifier 0.57 -> 0.57   (up to the classifier)
+    # Then "combined_scores >= t" is exactly "rule fired OR classifier score >= t".
+    combined_scores = np.maximum(scores, rules_pred.to_numpy())
+    labels = y.to_numpy()
+
+    # WHY CROSS-VALIDATION SCORES (not the challenge set): see the GOLDEN RULE in
+    # Part 2. HONEST CAVEAT: we pick the threshold AND report recall on the same CV
+    # scores, so "98%" is a bit optimistic (we chose it to be >= 98%). The
+    # challenge set, which played no part in choosing, is the independent check.
+    threshold = choose_threshold(labels, combined_scores, RECALL_TARGET)
+
+    # Show the tradeoff, so the choice is visible, not magic.
+    n_emerg, n_normal = int(labels.sum()), int((labels == 0).sum())
+    print("\n--- The tradeoff: rules OR classifier at different thresholds ---")
+    for t in sorted({0.40, 0.45, 0.50, 0.55, 0.60, threshold}):
+        flagged = combined_scores >= t
+        caught = int((flagged & (labels == 1)).sum())
+        false_alarms = int((flagged & (labels == 0)).sum())
+        chosen = f"  <- chosen (recall target {RECALL_TARGET:.0%})" if t == threshold else ""
+        print(f"  threshold {t:.3f}: caught {caught}/{n_emerg} ({caught / n_emerg:.0%} recall),"
+              f" {false_alarms:>2}/{n_normal} false alarms ({caught / (caught + false_alarms):.0%} precision){chosen}")
+
+    # NUMPY: scores >= threshold gives True/False per message (vectorized, like
+    # pandas); .astype(int) turns True/False into 1/0.
+    clf_pred = pd.Series((scores >= threshold).astype(int), index=train.index)
     # The final detector flags a message if EITHER flags it. | is row-by-row OR.
     combined_pred = rules_pred | clf_pred
-
-    report("Rules alone (cross-validation data)", y, rules_pred)
-    report(f"Classifier alone (threshold {THRESHOLD})", y, clf_pred)
-    report("Rules OR classifier  <- the real detector", y, combined_pred)
+    report(f"Rules OR classifier, threshold {threshold:.3f}  <- the real detector", y, combined_pred)
 
     # Error analysis: read the misses, with the classifier's score for each.
     train["score"] = scores
@@ -208,10 +269,23 @@ def main() -> None:
     # challenge set does reveal a weakness, the fix goes into the TRAINING data
     # (more examples like it), and we write NEW challenge messages to check the fix.
     # SDET view: like edge-case tests written by someone other than the developer.
-    final_model = build_pipeline().fit(train["text"], y)  # train on ALL 150 rows
+    #
+    # CONCEPT (CV models vs the FINAL model): Part 1 trained 5 models, one per round.
+    # Their only job was to MEASURE: give each message an honest score. Then they're
+    # thrown away. Cross-validation doesn't test a model, it tests the RECIPE
+    # (build_pipeline: TF-IDF settings + logistic regression settings).
+    # Now we cook the recipe ONE more time with ALL the rows: more examples, a
+    # slightly better model. THIS is the model we check on the challenge set and save.
+    # Same recipe -> very similar models. One challenge message, scored by all 6:
+    #     CV models 1-5 (129-130 rows each): 0.69, 0.63, 0.67, 0.70, 0.68
+    #     final model   (all 162 rows):      0.70
+    # Analogy: 5 practice bakes tell you the recipe works; then you bake the real
+    # cake with all the ingredients. You serve the real cake, not the practice ones.
+    final_model = build_pipeline().fit(train["text"], y)  # train on ALL rows
     challenge["score"] = np.asarray(final_model.predict_proba(challenge["text"]))[:, 1]
-    ch_pred = pd.Series((challenge["score"] >= THRESHOLD).astype(int), index=challenge.index)
-    report("Challenge set: rules OR classifier", challenge["label"], rules_predict(challenge["text"]) | ch_pred)
+    ch_pred = pd.Series((challenge["score"] >= threshold).astype(int), index=challenge.index)
+    report(f"Challenge set: rules OR classifier, threshold {threshold:.3f}",
+           challenge["label"], rules_predict(challenge["text"]) | ch_pred)
 
     print("\n--- Challenge set scores (emergencies should be HIGH, normal LOW) ---")
     for text, score, label in challenge.sort_values("score", ascending=False)[["text", "score", "label"]].itertuples(index=False):
@@ -226,6 +300,31 @@ def main() -> None:
     weights = clf.coef_[0]  # one learned weight per text chunk
     top = names[np.argsort(weights)[-15:]][::-1]
     print(f"\nTop emergency chunks: {[str(t) for t in top]}")
+
+    # =========================================================================
+    # Part 3 (M6 step 3b): SAVE the model so the app can use it
+    # =========================================================================
+    # CONCEPT: cross-validation MEASURED how good this recipe is (5 models, each
+    # trained on 4/5 of the rows). What we ship is final_model, trained on all rows
+    # (more examples = a slightly better model), plus the threshold chosen above.
+    # The model and its threshold are saved TOGETHER in one file: a threshold only
+    # makes sense for the exact model it was tuned on, so they must never get mixed up.
+    #
+    # The extra fields are a tiny MODEL CARD, for audits and debugging later:
+    # "which model flagged this, trained on what, with which library version?"
+    # sklearn_version matters because a model saved by one sklearn version may not
+    # load correctly in another (sklearn warns if they differ).
+    bundle = {
+        "pipeline": final_model,
+        "threshold": threshold,
+        "recall_target": RECALL_TARGET,
+        "trained_rows": len(train),
+        "sklearn_version": sklearn.__version__,
+    }
+    MODEL_PATH.parent.mkdir(exist_ok=True)  # create models/ if it doesn't exist yet
+    # joblib.dump writes the Python object to a file (joblib.load reads it back).
+    joblib.dump(bundle, MODEL_PATH)
+    print(f"\nSaved model (threshold {threshold:.3f}) to {MODEL_PATH} ({MODEL_PATH.stat().st_size // 1024} KB)")
 
 
 if __name__ == "__main__":

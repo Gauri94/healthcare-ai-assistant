@@ -765,6 +765,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "fastapi", extra = ["standard"] },
     { name = "ipykernel" },
+    { name = "joblib" },
     { name = "langgraph" },
     { name = "matplotlib" },
     { name = "numpy" },
@@ -785,6 +786,7 @@ dev = [
 requires-dist = [
     { name = "fastapi", extras = ["standard"], specifier = ">=0.165.0" },
     { name = "ipykernel", specifier = ">=7.4.0" },
+    { name = "joblib", specifier = ">=1.6.0" },
     { name = "langgraph", specifier = ">=1.2.24" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "numpy", specifier = ">=2.5.5" },

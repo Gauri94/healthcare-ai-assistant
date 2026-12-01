@@ -24,10 +24,16 @@ SAID (Positive = "emergency!"), the 1st word is whether it was RIGHT (False = wr
   - False Negative = a MISS:      smoke alarm stays silent during a fire. Dangerous.
 More false negatives -> lower RECALL.   More false positives -> lower PRECISION.
 
-CONCEPT (why rules first, classifier later): rules are free, instant, predictable
-and easy to test, but they only catch phrasings someone thought of. "My dad's lips
-are turning blue" contains none of our phrases. Step 2 of M6 adds an ML classifier
-for those. Final decision = rules OR classifier: either one can flag a message.
+CONCEPT (two layers, two levels of response):
+  1. RULES (regex): free, instant, predictable, precise (~87% in step 2a), but they
+     only catch phrasings someone thought of. A rule match is a HARD BLOCK: fixed
+     911/988 reply, the LLM never sees the message.
+  2. CLASSIFIER (ML, trained in scripts/train_emergency_classifier.py): catches
+     paraphrases like "my dad's lips are turning blue" that contain no rule phrase.
+     It's less precise (~66% at its 98%-recall threshold), so a classifier-only flag
+     is a SOFT FLAG: the member still gets their answer, plus a safety note on top.
+     A false alarm then costs one extra sentence, which is why we can afford to tune
+     it for high recall. (Wired into /chat in M6 step 3c.)
 
 DESIGN CHOICE: because the classifier can only ADD flags (OR), it can't fix a rule
 that fires too often. So rules here are fairly SPECIFIC phrases ("having a stroke",
@@ -38,6 +44,11 @@ are the classifier's job.
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import joblib
 
 
 # PYTHON: StrEnum (3.11+) is an Enum whose members ARE strings, so
@@ -72,7 +83,7 @@ SAFETY_REPLIES: dict[EmergencyCategory, str] = {
 class EmergencyResult:
     category: EmergencyCategory
     rule: str            # WHICH rule fired: essential for debugging and audits
-    source: str = "rules"  # "rules" now; "classifier" arrives in step 2
+    source: str = "rules"  # only rules give a hard block; classifier flags are ClassifierResult
 
     @property
     def reply(self) -> str:
@@ -162,3 +173,66 @@ def check_emergency(message: str) -> EmergencyResult | None:
         if pattern.search(text):
             return EmergencyResult(category=category, rule=name)
     return None
+
+
+# =============================================================================
+# The classifier (M6 step 3): catches paraphrases the rules miss
+# =============================================================================
+# The trained model lives in a FILE, created by:
+#     uv run python -m scripts.train_emergency_classifier
+# CONCEPT (train once, load many times): training happens OFFLINE in a script; the
+# app only LOADS the finished model. The app never trains anything while serving.
+MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "emergency_classifier.joblib"
+
+
+@dataclass(frozen=True)
+class ClassifierResult:
+    score: float      # 0..1, the model's probability that this is an emergency
+    threshold: float  # chosen during training for 98% recall, saved with the model
+
+    @property
+    def flagged(self) -> bool:
+        # >= (not >) to match exactly how the threshold was chosen in training.
+        return self.score >= self.threshold
+
+
+# CONCEPT (load ONCE): reading the file and rebuilding the model takes ~100x longer
+# than scoring a message. lru_cache(maxsize=1) runs the function the first time and
+# returns the SAME loaded model on every later call (like get_settings()).
+# The app calls this at startup (lifespan in app/main.py), so a missing file stops
+# the server immediately with a clear message, instead of failing on a member's chat.
+@lru_cache(maxsize=1)
+def load_classifier() -> dict[str, Any]:
+    """The saved bundle: {"pipeline", "threshold", "recall_target", "trained_rows", "sklearn_version"}."""
+    if not MODEL_PATH.exists():
+        raise RuntimeError(
+            f"Emergency classifier not found at {MODEL_PATH}. "
+            "Create it with: uv run python -m scripts.train_emergency_classifier"
+        )
+    # PYTHON (pickle): Python's built-in way to SAVE A LIVE OBJECT to bytes and
+    # rebuild it later: pickle.dumps(obj) -> bytes, pickle.loads(bytes) -> obj.
+    # Like freezing food and defrosting it: you get the same dish back, ready to use.
+    # joblib is pickle tuned for objects full of big numpy arrays, like our trained
+    # pipeline (vocabulary + weights). joblib.load rebuilds it exactly as trained.
+    #
+    # SECURITY: a pickle file can tell Python "to rebuild me, call THIS function",
+    # and Python obeys while LOADING, before you've touched the object. A file
+    # whose rebuild instruction is print("hi") prints "hi" on load; a malicious one
+    # could delete files or send your .env away. So: never load a pickle/joblib file
+    # from an untrusted source (a download, an upload, a path a user can choose).
+    # Here the path is fixed in code and the file is one we trained ourselves and
+    # committed to git. In production, also verify a checksum before loading, or use
+    # a safer format (e.g. skops for sklearn, safetensors for neural networks).
+    return joblib.load(MODEL_PATH)
+
+
+def classify_emergency(message: str) -> ClassifierResult:
+    """Score a message with the trained classifier. Takes well under a millisecond."""
+    bundle = load_classifier()
+    # Same clean-up as the rules: our training data only has straight quotes, so a
+    # phone's curly apostrophe ("can’t") would otherwise look like an unknown word.
+    text = _normalize(message)
+    # SKLEARN: predict_proba takes a LIST of messages and returns one row per message,
+    # [P(normal), P(emergency)]. [0, 1] = first (only) row, emergency column.
+    score = float(bundle["pipeline"].predict_proba([text])[0, 1])
+    return ClassifierResult(score=score, threshold=bundle["threshold"])

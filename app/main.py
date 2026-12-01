@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from app import graph_agent, llm_agent
 from app.auth import CurrentMember
 from app.config import get_settings
-from app.safety import check_emergency, load_classifier
+from app.safety import SAFETY_NOTE, check_emergency, classify_emergency, load_classifier
 from app.schemas import ChatRequest, ChatResponse, ClaimOut, CoverageOut, DeductibleOut
 from app.tools import ToolError, check_coverage, get_claim_status, get_deductible, run_tool
 
@@ -153,19 +153,42 @@ async def chat(body: ChatRequest, member_id: CurrentMember) -> ChatResponse:
             request_id=request_id,
         )
 
+    # ---- M6 step 3c: the CLASSIFIER, level 2 of the safety layer ----
+    # Rules didn't fire. The classifier may still think it's a possible emergency
+    # (a paraphrase like "my dad's lips are turning blue"). It's less precise than
+    # the rules, so instead of blocking we answer normally and put the safety note
+    # ON TOP. A false alarm costs one sentence; a miss could cost a life.
+    #
+    # ASYNC NOTE (the M1 rule "never block the event loop"): this is plain CPU work
+    # inside an async function, which blocks the loop while it runs. That's fine at
+    # ~0.2 ms. A slow model (100+ ms, e.g. a transformer) would go in a thread:
+    #     classification = await asyncio.to_thread(classify_emergency, body.message)
+    classification = classify_emergency(body.message)
+    if classification.flagged:
+        # PRIVACY: the score and request_id, never the message text (PHI).
+        logger.info("possible emergency (classifier): score=%.3f threshold=%.3f request_id=%s",
+                    classification.score, classification.threshold, request_id)
+
     # Pick the engine from settings. Both fall back to the rule-based planner by
     # themselves when needed (no key, budget reached, provider error).
     if get_settings().agent_engine == "langgraph":
         result = await graph_agent.answer(member_id, body.message, body.conversation_id)
     else:
         result = await llm_agent.answer(member_id, body.message)
+
+    # The note is added by CODE after the agent answers, so it's there word for word
+    # whatever the LLM says, even in fallback mode. (LangGraph memory keeps the
+    # agent's reply without the note, which is fine: the note is for the member.)
+    reply = f"{SAFETY_NOTE}\n\n{result.reply}" if classification.flagged else result.reply
+
     # NOTE: returning tool_calls (including raw results) is great for debugging and
     # evals. In production you might hide results from the client and keep them
     # only in server-side traces.
     return ChatResponse(
-        reply=result.reply,
+        reply=reply,
         tool_calls=result.tool_calls,
         mode=result.mode,
+        possible_emergency=classification.flagged,
         fallback_reason=result.fallback_reason,
         cost_usd=round(result.cost_usd, 6),
         conversation_id=result.conversation_id,

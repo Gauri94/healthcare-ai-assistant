@@ -12,7 +12,14 @@ from fastapi.testclient import TestClient
 
 from app import safety
 from app.main import app
-from app.safety import ClassifierResult, EmergencyCategory, check_emergency, classify_emergency, load_classifier
+from app.safety import (
+    SAFETY_NOTE,
+    ClassifierResult,
+    EmergencyCategory,
+    check_emergency,
+    classify_emergency,
+    load_classifier,
+)
 from tests.conftest import ASHA, text_reply
 
 MEDICAL, SELF_HARM = EmergencyCategory.MEDICAL, EmergencyCategory.SELF_HARM
@@ -168,4 +175,22 @@ def test_normal_message_still_reaches_the_agent(client, engine, fake_llm):
 
     assert body["mode"] == "llm"
     assert body["emergency"] is None
+    assert body["possible_emergency"] is False
+    assert body["reply"] == "Hi! How can I help?"   # untouched: no safety note
     assert fake_llm.calls == 1
+
+
+def test_classifier_flag_adds_safety_note_but_still_answers(client, engine, fake_llm):
+    # Level 2 of the safety layer: the rules miss this paraphrase, the classifier
+    # flags it. The member must get BOTH the safety note and a real answer.
+    fake_llm.script = [text_reply("Emergency care is covered at any ER.")]
+    body = client.post("/chat", headers=ASHA, json={"message": "my dad's lips are turning blue"}).json()
+
+    assert body["mode"] == "llm"                   # NOT a hard block...
+    assert fake_llm.calls == 1                     # ...the agent did answer
+    assert body["emergency"] is None               # no RULE fired
+    assert body["possible_emergency"] is True      # the classifier did
+    # The fixed note comes FIRST, word for word, then the agent's answer.
+    assert body["reply"].startswith(SAFETY_NOTE)
+    assert body["reply"].endswith("Emergency care is covered at any ER.")
+    assert "911" in body["reply"] and "988" in body["reply"]

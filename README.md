@@ -24,7 +24,7 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 | Path | What it does |
 |---|---|
 | `app/main.py` | FastAPI app: `/chat`, direct tool endpoints, `/health`, error handling |
-| `app/safety.py` | Emergency detection before the LLM: fixed 911 / 988 replies |
+| `app/safety.py` | Two-level emergency safety layer: rules (hard block, fixed 911 / 988 reply) and a trained classifier (soft flag, safety note on top of the answer) |
 | `app/auth.py` | Login token → `member_id` (the only source of identity) |
 | `app/schemas.py` | Pydantic request/response models |
 | `app/graph_agent.py` | LangGraph agent (default): graph of nodes, multi-turn memory via a checkpointer |
@@ -37,8 +37,9 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 | `scripts/try_tools.py` | Async demos: `gather`, timeouts, partial failure, the blocking trap |
 | `scripts/show_graph.py` | Prints the LangGraph agent as a Mermaid diagram |
 | `scripts/eval_emergency_rules.py` | Confusion matrix, recall and precision of the emergency rules on labeled data |
-| `scripts/train_emergency_classifier.py` | TF-IDF + logistic regression emergency classifier, cross-validated, plus a challenge set |
+| `scripts/train_emergency_classifier.py` | Trains the TF-IDF + logistic regression classifier, cross-validates it, picks the threshold for a 98% recall target, checks the challenge set and saves the model |
 | `data/` | Labeled synthetic messages for the emergency detector (training set and held-out challenge set) |
+| `models/` | The trained classifier and its threshold, saved by the training script and loaded at startup |
 | `tests/` | pytest suite with a scripted fake LLM (`conftest.py`) |
 
 ## Tests
@@ -47,7 +48,7 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 uv run pytest -q
 ```
 
-The suite has about 100 tests and runs in under a second, with no network and no LLM cost. A scripted **fake LLM** forces situations that are hard to trigger with a real model, and the tests check that the code still holds:
+The suite has about 110 tests and runs in under a second, with no network and no LLM cost. A scripted **fake LLM** forces situations that are hard to trigger with a real model, and the tests check that the code still holds:
 
 | Area | Examples |
 |---|---|
@@ -56,9 +57,32 @@ The suite has about 100 tests and runs in under a second, with no network and no
 | Guardrails | Step limit on a model that never finishes; daily spend cap and kill switch; fallback on provider errors or a missing key |
 | API | 401 without a valid token, 404 for other members' data (IDOR), 422 for invalid input |
 | Concurrency | 10 simultaneous requests must overlap, which catches blocking calls in async code |
-| Safety | Emergencies get the fixed reply and never reach the LLM; look-alike benefits questions are not flagged; known gaps are tracked with strict `xfail` |
+| Safety | Rule matches get the fixed reply and never reach the LLM; classifier-only flags still get an answer, with the safety note first; look-alike benefits questions are not flagged; the threshold boundary and a missing model file are tested |
 
 Agent tests run against **both** engines, the LangGraph agent and the hand-written loop. Each protection was checked by deliberately breaking it and confirming that the matching tests fail.
+
+## Emergency detection
+
+Every `/chat` message is checked before the agent runs, in two levels:
+
+| Level | What it is | When it fires |
+|---|---|---|
+| 1. Rules | Regex for clear phrases ("can't breathe", "kill myself") | Fixed 911 / 988 reply. The LLM never sees the message |
+| 2. Classifier | TF-IDF (character chunks) + logistic regression | The agent answers normally, with a fixed safety note on top. A false alarm costs one sentence |
+
+The threshold is chosen from cross-validated scores: the highest one that still catches 98% of emergencies.
+
+| Detector (162 labeled messages, 5-fold CV) | Recall | Precision |
+|---|---|---|
+| Rules alone | 43% | 87% |
+| Rules + classifier, threshold 0.466 | 98% | 66% |
+| Held-out challenge set (16 messages) | 8 / 8 | 8 / 11 |
+
+Known limitations:
+
+- The data is synthetic and 37% emergencies; real traffic is far less than 1%, so real precision would be lower.
+- The model only knows character chunks from its training data. Unfamiliar text scores about 0.46, right at the threshold, so it may or may not get the note. Embeddings (M8) are the planned upgrade.
+- The first dataset taught the model a shortcut (statements = emergency). Inspecting the weights found it; style-swapped examples and the challenge set fixed and now guard against it.
 
 ## Roadmap
 
@@ -70,7 +94,7 @@ Agent tests run against **both** engines, the LangGraph agent and the hand-writt
 | M2 | FastAPI API | `/chat`, Pydantic validation, token auth dependency, IDOR-safe routes | Done |
 | M3 | LLM agent | Tool calling via OpenRouter, parallel tool execution, retries, spend cap, no-LLM fallback; LangGraph version with multi-turn memory | Done |
 | M5 | Test suite | Async tests, fake LLM, security, guardrail and concurrency tests | Done |
-| M6 | Emergency detector | Rules + classifier, threshold tuned for a recall target, fixed safety reply | In progress: rules and classifier done (recall 43% → 97%); threshold and wiring next |
+| M6 | Emergency detector | Rules + classifier, threshold tuned for a recall target, fixed safety reply | Done: two-level safety layer, recall 43% → 98% (cross-validated) |
 | M8 | Policy RAG | Hybrid search (BM25 + embeddings), reranker, citations, abstention | |
 | M10 | Evals and CI gate | Golden set (about 50 cases to start), LLM-judge rubric, GitHub Actions blocks regressions | |
 | M11 | Deploy | Docker, hosted demo, rate limiting | |

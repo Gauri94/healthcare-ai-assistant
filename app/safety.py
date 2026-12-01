@@ -77,6 +77,15 @@ SAFETY_REPLIES: dict[EmergencyCategory, str] = {
 }
 
 
+# The SOFT-FLAG note (M6 step 3c): added ON TOP of the normal answer when only the
+# classifier flags a message. The classifier can't tell medical from self-harm, so
+# the note covers both. Also fixed and reviewed in advance, never generated.
+SAFETY_NOTE = (
+    "If this is an emergency, please call 911 or go to the nearest ER now. "
+    "If you're thinking about harming yourself, call or text 988 (Suicide & Crisis Lifeline)."
+)
+
+
 # PYTHON: frozen=True makes instances immutable (assigning a field raises an error)
 # and hashable. A good default for small "result" objects that shouldn't change.
 @dataclass(frozen=True)

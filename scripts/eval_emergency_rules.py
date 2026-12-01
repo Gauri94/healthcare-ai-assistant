@@ -18,7 +18,7 @@ HONEST CAVEATS (good to say in an interview):
   - The data is synthetic and written by the same people who wrote the rules,
     so it's NOT representative of real members (ch. 1 "nonrepresentative data").
     Real messages have more typos, slang and other languages.
-  - 40% of rows are emergencies. In real traffic it's far less than 1%. RECALL
+  - About 37% of rows are emergencies. In real traffic it's far less than 1%. RECALL
     doesn't depend on that ratio, but PRECISION does: with far more normal
     messages, the same rules produce more false alarms per real emergency. So
     precision measured here is OPTIMISTIC compared with production.

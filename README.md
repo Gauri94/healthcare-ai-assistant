@@ -25,6 +25,7 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 |---|---|
 | `app/main.py` | FastAPI app: `/chat`, direct tool endpoints, `/health`, error handling |
 | `app/safety.py` | Two-level emergency safety layer: rules (hard block, fixed 911 / 988 reply) and a trained classifier (soft flag, safety note on top of the answer) |
+| `app/policy_search.py` | Document search for RAG: one chunk per section, BM25 keyword search over only the member's own plans plus shared documents |
 | `app/auth.py` | Login token → `member_id` (the only source of identity) |
 | `app/schemas.py` | Pydantic request/response models |
 | `app/graph_agent.py` | LangGraph agent (default): graph of nodes, multi-turn memory via a checkpointer |
@@ -38,7 +39,9 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 | `scripts/show_graph.py` | Prints the LangGraph agent as a Mermaid diagram |
 | `scripts/eval_emergency_rules.py` | Confusion matrix, recall and precision of the emergency rules on labeled data |
 | `scripts/train_emergency_classifier.py` | Trains the TF-IDF + logistic regression classifier, cross-validates it, picks the threshold for a 98% recall target, checks the challenge set and saves the model |
+| `scripts/try_policy_search.py` | Member-style questions against the policy search, showing hits and misses |
 | `data/` | Labeled synthetic messages for the emergency detector (training set and held-out challenge set) |
+| `data/policies/` | Synthetic documents for RAG: medical plans (GOLD-PPO, SILVER-HMO), dental, vision, member FAQ and benefit programs |
 | `models/` | The trained classifier and its threshold, saved by the training script and loaded at startup |
 | `tests/` | pytest suite with a scripted fake LLM (`conftest.py`) |
 
@@ -48,7 +51,7 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 uv run pytest -q
 ```
 
-The suite has about 110 tests and runs in under a second, with no network and no LLM cost. A scripted **fake LLM** forces situations that are hard to trigger with a real model, and the tests check that the code still holds:
+The suite has about 140 tests and runs in under a second, with no network and no LLM cost. A scripted **fake LLM** forces situations that are hard to trigger with a real model, and the tests check that the code still holds:
 
 | Area | Examples |
 |---|---|
@@ -95,7 +98,7 @@ Known limitations:
 | M3 | LLM agent | Tool calling via OpenRouter, parallel tool execution, retries, spend cap, no-LLM fallback; LangGraph version with multi-turn memory | Done |
 | M5 | Test suite | Async tests, fake LLM, security, guardrail and concurrency tests | Done |
 | M6 | Emergency detector | Rules + classifier, threshold tuned for a recall target, fixed safety reply | Done: two-level safety layer, recall 43% → 98% (cross-validated) |
-| M8 | Policy RAG | Hybrid search (BM25 + embeddings), reranker, citations, abstention | |
+| M8 | Policy RAG | Hybrid search (BM25 + embeddings), reranker, citations, abstention | In progress: plan documents, chunking and BM25 search done |
 | M10 | Evals and CI gate | Golden set (about 50 cases to start), LLM-judge rubric, GitHub Actions blocks regressions | |
 | M11 | Deploy | Docker, hosted demo, rate limiting | |
 

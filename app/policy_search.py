@@ -1,0 +1,221 @@
+"""Policy search (M8): find the document sections that answer a member's question.
+
+CONCEPT (RAG = Retrieval-Augmented Generation): an OPEN-BOOK EXAM for the LLM.
+The LLM doesn't know OUR plan's rules ("is IVF covered on GOLD-PPO?"): they're
+private, specific, and change every year. So before it answers:
+  1. RETRIEVE: find the few document sections that are relevant     <- this file
+  2. AUGMENT:  put them into the prompt                              (step 5)
+  3. GENERATE: the LLM answers FROM them and cites them              (step 5)
+Why not paste the whole document into every prompt? Cost (you pay per token),
+accuracy (models miss details buried in long prompts), and it scales badly: a
+real plan document is 100+ pages, and there are hundreds of plans.
+
+CONCEPT (two kinds of data, two ways to answer):
+  - STRUCTURED facts about ONE member (claims, deductible used, eligibility) live
+    in databases / JSON APIs and are read by TOOLS (app/tools.py). Exact numbers.
+  - DOCUMENTS with rules for EVERYONE (plan documents, FAQ, programs) are text,
+    searched here. "How much of MY deductible is left?" -> tool.
+    "Does the deductible apply to preventive care?" -> this search.
+
+CONCEPT (CHUNKING): we search over CHUNKS, not whole documents, because the
+answer is usually one paragraph. Our documents are already organized by topic
+("## Emergency care", "## Prescription drugs"), so each section becomes one chunk.
+This is STRUCTURE-AWARE chunking: split where the document's own structure says
+a new topic starts, so no rule gets cut in half. (Documents without structure
+need fixed-size chunks with some overlap instead.)
+  WHY IT MATTERS, a real example from SILVER-HMO.md: cutting every 21 words gives
+  one piece ending "...in vitro fertilization (IVF) and egg" and the next starting
+  "freezing, is not covered under this plan." A search for "IVF" finds the FIRST
+  piece, so the LLM never sees "not covered" and could tell Ben that IVF is covered.
+  With one chunk per section, the whole rule stays together.
+"""
+
+import re
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from rank_bm25 import BM25Okapi
+
+from app import data
+
+POLICY_DIR = Path(__file__).resolve().parent.parent / "data" / "policies"
+
+# Documents every member can search, whatever their plans.
+SHARED_DOCUMENTS = ("FAQ", "PROGRAMS")
+
+
+@dataclass(frozen=True)
+class PolicyChunk:
+    chunk_id: str  # e.g. "GOLD-PPO#prescription-drugs": a stable ID, used for CITATIONS later
+    doc_id: str    # e.g. "GOLD-PPO" or "FAQ": which document this came from (= file name)
+    section: str   # e.g. "Prescription drugs": the section heading
+    text: str      # the section's paragraph
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    chunk: PolicyChunk
+    score: float  # BM25 score: higher = more relevant. Only meaningful within one search.
+
+
+def _slug(title: str) -> str:
+    """'Behavioral health services' -> 'behavioral-health-services' (safe for IDs)."""
+    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+
+
+def load_chunks(path: Path) -> list[PolicyChunk]:
+    """One chunk per '## ' section. The file name is the document ID (GOLD-PPO.md -> GOLD-PPO)."""
+    doc_id = path.stem  # PYTHON (pathlib): .stem = file name without the extension
+    chunks = []
+    # Split the text at every "## " heading. Piece [0] is the "# title" line before
+    # the first section, so [1:] skips it.
+    for block in path.read_text().split("\n## ")[1:]:
+        # PYTHON: "a\nb\nc".partition("\n") -> ("a", "\n", "b\nc"): heading, separator, rest.
+        section, _, body = block.partition("\n")
+        chunks.append(PolicyChunk(
+            chunk_id=f"{doc_id}#{_slug(section)}",
+            doc_id=doc_id,
+            section=section.strip(),
+            text=body.strip(),
+        ))
+    return chunks
+
+
+def tokenize(text: str) -> list[str]:
+    """'Is IVF covered?' -> ['is', 'ivf', 'covered']: lowercase words and numbers."""
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def documents_for_member(member_id: str) -> tuple[str, ...]:
+    """The documents THIS member may search: their own plans + the shared ones.
+
+    SECURITY (same idea as the IDOR-safe routes in app/main.py): this is the ONLY
+    place that decides which documents a search covers, and it reads the member's
+    record. The member_id comes from the login token, never from the message or the
+    LLM. So a SILVER-HMO member can't get a GOLD-PPO answer ("yes, IVF is covered"
+    to a member whose plan excludes it), and Ben, who has no vision plan, can't get
+    vision answers.
+    """
+    member = data.MEMBERS.get(member_id)
+    if member is None:
+        raise ValueError(f"Unknown member {member_id!r}")
+    plans = (member["plan_id"], member.get("dental_plan_id"), member.get("vision_plan_id"))
+    # PYTHON: a generator inside tuple(...) keeps only the plans that aren't None.
+    return tuple(p for p in plans if p) + SHARED_DOCUMENTS
+
+
+# =============================================================================
+# Keyword search with BM25
+# =============================================================================
+# CONCEPT (BM25): the standard KEYWORD search algorithm, used by Elasticsearch and
+# OpenSearch by default. You already know its parent, TF-IDF (M6): a chunk scores
+# high when it contains the query's words (TF), especially RARE words (IDF):
+# "ivf" appears in 1 of Asha's 46 chunks, "covered" in 24, so "ivf" counts far more.
+#
+# BM25 changes HOW MUCH a matching word counts, in two ways. The numbers below are
+# from Asha's 46 real chunks (average length 48 words), with the default settings.
+#
+#   1. SATURATION: saying a word again adds less and less.
+#      "tier" appears 6 times in "Prescription drugs" (Tier 1, Tier 2, ...).
+#        word said:   1x    2x    3x    6x    10x   100x
+#        TF-IDF:      1     2     3     6     10    100    <- keeps growing
+#        BM25:        1.0   1.43  1.67  2.0   2.17  2.46   <- levels off, never above 2.5
+#      Why: a section that says "tier" 6 times isn't 6x more about drug tiers than
+#      one that says it once. And a chunk shouldn't win just by repeating a word.
+#
+#   2. LENGTH: a match in a SHORT chunk counts more than the same match in a long one.
+#        the word said once, in a:   21-word chunk: 1.34   48 words: 1.0   83 words: 0.75
+#      Why: a short section that mentions a word is probably ABOUT it; a long one may
+#      only mention it in passing.
+#      Real example, query "counseling" (the word appears ONCE in each section):
+#        3.10  PROGRAMS#employee-assistance-program   (40 words)
+#        2.69  GOLD-PPO#behavioral-health-services    (55 words)
+#      Same word, same count, same rarity: only the length differs, so the shorter wins.
+#
+#   FOR INTERVIEWS: BM25 has two knobs. k1 (default 1.5) controls saturation: how
+#   fast repeats stop counting. b (default 0.75) controls length: 0 = ignore length,
+#   1 = full adjustment.
+#
+# STRENGTH: exact terms. "IVF", "tier" and "CPAP" each appear in just one section,
+# so a query with them goes straight there.
+# WEAKNESS: only the EXACT word matches. "therapist" finds nothing (the plan says
+# "psychotherapy"), and even "wheelchair" finds nothing (the plan says "wheelchairs").
+# Embeddings (step 3) match by MEANING, which fixes the first; stemming
+# (wheelchairs -> wheelchair) fixes the second.
+#
+# CONCEPT (search INDEX): like the index at the back of a book. You build it ONCE,
+# then every search just looks things up. _index() builds one for a set of
+# documents. For Ben, step by step:
+#   1. doc_ids = ("SILVER-HMO", "DENTAL-PPO", "FAQ", "PROGRAMS")
+#   2. load_chunks() on each file: 15 + 8 + 11 + 6 = 40 chunks, in one list
+#   3. each chunk becomes a list of words:
+#        "About this plan. SILVER-HMO is a ..." -> ['about', 'this', 'plan', 'silver', ...]
+#   4. BM25Okapi(those 40 word lists) counts everything a search will need:
+#        - each chunk's length (63, 72, 57, ... words) and the average (47.2)
+#        - how often each word appears in each chunk (chunk 0: 'plan': 3, 'hmo': 2, ...)
+#        - how rare each word is: idf of 'ivf' = 3.27 (in 1 chunk), 'covered' = 0.0 (everywhere)
+#
+# WHY _Index KEEPS chunks AND bm25 TOGETHER: BM25 only knows word lists. A search
+# gives back 40 plain numbers, in the same order as the 40 chunks. For "Is IVF
+# covered?" the highest is number 9, and chunks[9] says WHICH section that is
+# (SILVER-HMO#fertility-...). Without the chunks list, a score would point at nothing.
+#
+# PYTHON: the leading underscore in _Index and _index means "internal to this
+# file": other code should call search_policy(), not these.
+@dataclass(frozen=True)
+class _Index:
+    chunks: list[PolicyChunk]
+    bm25: BM25Okapi
+
+
+# CONCEPT (cache): @lru_cache remembers the result for each doc_ids it has seen.
+# Ben's first search builds his index (about 0.6 ms); later searches reuse it
+# (0.0004 ms). Asha has different documents, so she gets her own: 2 indexes in total.
+# PYTHON: lru_cache needs hashable arguments, which is why doc_ids is a TUPLE
+# (immutable), not a list.
+# (A real search engine keeps ONE big index and filters by document at query time;
+# with a handful of documents, one index per set is simpler.)
+@lru_cache(maxsize=None)
+def _index(doc_ids: tuple[str, ...]) -> _Index:
+    chunks = []
+    for doc_id in doc_ids:
+        path = POLICY_DIR / f"{doc_id}.md"
+        if not path.exists():
+            raise ValueError(f"No policy document {doc_id!r}")
+        chunks.extend(load_chunks(path))
+    # CONCEPT (contextual header): we index "heading + paragraph", not just the
+    # paragraph. The heading is often the best summary of the section, and its key
+    # word may not appear in the paragraph at all. Real examples:
+    #   "## Exclusions": the paragraph never says "exclusions". Without headings, a
+    #     search for "exclusions" finds nothing; with them, it finds the Exclusions sections.
+    #   "## Rewards program": without headings, "rewards program" found the tobacco
+    #     cessation PROGRAM instead.
+    #   Asha's try-script questions: 7 right without headings, 8 with.
+    # A small boost, not a cure: "what are the exclusions" still ranks the FAQ "What is
+    # an EOB?" first. "what" appears in only a few chunks (FAQ headings), so BM25
+    # treats it as an important word. That's the stopword problem, measured in step 2.
+    #
+    # PYTHON, one chunk at a time:
+    #   f"{c.section}. {c.text}" -> "About this plan. GOLD-PPO is a preferred ..."
+    #   tokenize(...)            -> ['about', 'this', 'plan', 'gold', 'ppo', ...]
+    #   [... for c in chunks]    -> a list of word lists, one per chunk
+    # BM25Okapi(tokenized) counts lengths, word counts and rarity (see above), and
+    # _Index(...) packs the chunks and those counts together.
+    tokenized = [tokenize(f"{c.section}. {c.text}") for c in chunks]
+    return _Index(chunks=chunks, bm25=BM25Okapi(tokenized))
+
+
+def search_policy(member_id: str, query: str, k: int = 3) -> list[SearchHit]:
+    """The k most relevant sections from this member's documents, best first."""
+    index = _index(documents_for_member(member_id))
+
+    # One score per chunk, in the same order as index.chunks.
+    scores = index.bm25.get_scores(tokenize(query))
+    # PYTHON: zip pairs each chunk with its score; sorted(..., key=score, reverse=True)
+    # puts the best first.
+    ranked = sorted(zip(index.chunks, scores), key=lambda pair: pair[1], reverse=True)
+    # score > 0 means at least one query word appears in the chunk. A question with
+    # NO matching words returns [] (nothing found), which step 5 turns into
+    # "I couldn't find that in your plan documents" instead of a guess.
+    return [SearchHit(chunk, float(score)) for chunk, score in ranked[:k] if score > 0]

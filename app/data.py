@@ -9,10 +9,15 @@ synthetic, so no real PHI (protected health information) is ever used.
 # member_id -> member record.
 # CONCEPT (healthcare domain): the DEDUCTIBLE is what the member pays each year
 # before the plan starts sharing costs. "met" = already paid this year.
+# CONCEPT (healthcare domain): medical, dental and vision are usually SEPARATE
+# plans, each with its own rules, deductible and ID card. plan_id is the medical
+# plan. Ben has no vision coverage (None), so he must never get vision answers.
 MEMBERS = {
     "M123": {"name": "Asha Rao", "plan_id": "GOLD-PPO",
+             "dental_plan_id": "DENTAL-PPO", "vision_plan_id": "VISION-PLUS",
              "deductible_total": 2000.0, "deductible_met": 1150.0},
     "M456": {"name": "Ben Ortiz", "plan_id": "SILVER-HMO",
+             "dental_plan_id": "DENTAL-PPO", "vision_plan_id": None,
              "deductible_total": 3500.0, "deductible_met": 400.0},
 }
 

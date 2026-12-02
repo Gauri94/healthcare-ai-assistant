@@ -1,4 +1,4 @@
-"""M8 step 2: MEASURE the policy search on a labeled question set. No changes yet.
+"""M8 step 2: MEASURE the policy search on a labeled question set.
 
 Run from the project folder:   uv run python -m scripts.eval_policy_search
 
@@ -24,7 +24,8 @@ CONCEPT (the metrics), using the rank of the first RIGHT section in the results:
                2nd = 0.5, 3rd = 0.33, not found = 0. One number that also rewards
                ranking the right section HIGHER.
 
-  WORKED EXAMPLE: 4 real questions from the set (Asha), and where the right section landed.
+  WORKED EXAMPLE: 4 real questions from the set (Asha), and where the right section
+  landed in the step 2a baseline.
     "Is IVF covered?"                          1st      (right section ranked first)
     "How often are dental cleanings covered?"  2nd      (1st was "Annual maximum and
                                                          dental accumulator")
@@ -46,6 +47,14 @@ CONCEPT (the metrics), using the rank of the first RIGHT section in the results:
   When a question lists two acceptable sections ("A|B"), finding either one counts.
   FOR INTERVIEWS: you'll also hear recall@k called "hit rate@k". They mean the same
   thing when each question has one right answer, as ours do.
+
+RESULTS LOG: one change at a time, each measured on the same 35 questions.
+                                              recall@1  recall@3   MRR   recall@3 own words
+    2a  BM25 baseline                           0.51      0.57    0.54        0.25
+    2b  + stopwords removed (keep find, out)    0.54      0.69    0.61        0.45
+  (Details and the regressions we checked are in app/policy_search.py, at STOPWORDS.)
+  Checked, not adopted: plain TF-IDF instead of BM25 in the 2b setup scored
+  0.54 / 0.69 / 0.60, a tie (see the BM25 comment in app/policy_search.py).
 
 HONEST CAVEATS (good to say in an interview):
   - 35 questions is small: one question = 3 percentage points. Treat a change of
@@ -141,12 +150,13 @@ def report(results: pd.DataFrame, k: int = K) -> None:
     for member, question, expected, top in columns:
         print(f"  [{member}] {question}")
         print(f"      expected:    {' or '.join(expected)}")
-        print(f"      ranked 1st:  {top}")
+        # PANDAS: a missing value (None) in a column is stored as NaN, which is not a str.
+        print(f"      ranked 1st:  {top if isinstance(top, str) else '(nothing found)'}")
 
 
 def main() -> None:
     results = evaluate()
-    print(f"BM25 baseline: {len(results)} questions, top {K}\n")
+    print(f"Policy search (BM25, stopwords removed): {len(results)} questions, top {K}\n")
     report(results)
 
 

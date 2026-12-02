@@ -23,11 +23,33 @@ answer is usually one paragraph. Our documents are already organized by topic
 This is STRUCTURE-AWARE chunking: split where the document's own structure says
 a new topic starts, so no rule gets cut in half. (Documents without structure
 need fixed-size chunks with some overlap instead.)
+  "RULE" here means a COVERAGE RULE: a sentence in a plan document that says what is
+  covered, what you pay, and on what CONDITIONS. For example (GOLD-PPO.md):
+    "The emergency room copay is $250 per visit and is waived if you are admitted
+     to the hospital."
+  The condition at the end is often the part that matters most. Cutting GOLD-PPO.md
+  every 30 words splits exactly this sentence: one piece ends "...is waived if you"
+  and the next starts "are admitted to the hospital."
+  (Not the regex RULES of the emergency detector in M6, and not the "golden rule"
+  of evaluation: same word, different things.)
   WHY IT MATTERS, a real example from SILVER-HMO.md: cutting every 21 words gives
   one piece ending "...in vitro fertilization (IVF) and egg" and the next starting
   "freezing, is not covered under this plan." A search for "IVF" finds the FIRST
-  piece, so the LLM never sees "not covered" and could tell Ben that IVF is covered.
+  piece, so in step 5 the LLM would never see "not covered" and could tell Ben that
+  IVF is covered.
   With one chunk per section, the whole rule stays together.
+
+  MEASURED on the 35-question eval set: how often the WHOLE right section is in the
+  top 3, and how many words those 3 results add up to (what the LLM reads in step 5):
+      fixed 15 words      0.00    34 words   <- every rule gets cut
+      fixed 60 words      0.51   136 words
+      fixed 240 words     0.74   479 words   <- finds it, buried in 5x more text
+      one per section     0.69    94 words   <- used
+  Fixed-size isn't wrong in general: it's the fallback for text with NO structure
+  (scanned PDFs, emails, transcripts). Real plan documents have sections that run
+  for pages; then split by headings first, split long sections into pieces of a few
+  hundred words with some overlap, keep the heading on every piece, and choose the
+  size by measuring, as above.
 """
 
 import re
@@ -36,6 +58,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from rank_bm25 import BM25Okapi
+from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 
 from app import data
 
@@ -82,9 +105,53 @@ def load_chunks(path: Path) -> list[PolicyChunk]:
     return chunks
 
 
+# CONCEPT (STOPWORDS): very common words ("what", "can", "i", "my", "the") that say
+# nothing about the TOPIC. We drop them before searching. Why it mattered here: the
+# FAQ headings are questions ("Can I see my dependents' claims?"), so "can I see a
+# therapist?" matched that FAQ on "can", "i", "see" and ranked it first. After
+# dropping stopwords, that question is just ['therapist'].
+#
+# MEASURED on the 35-question eval set (scripts/eval_policy_search.py):
+#                                          recall@1  recall@3  MRR
+#   before (step 2a baseline)                0.51      0.57    0.54
+#   sklearn's stopword list                  0.54      0.66    0.59
+#   sklearn's list, but keep "find", "out"   0.54      0.69    0.61   <- used
+#   Members' own words, recall@3: 0.25 -> 0.45. Same-words questions stay at 1.00.
+#
+# SDET: we looked at what got WORSE, not just the total. Two questions regressed:
+#   - "I just had a baby, how do I put her on my insurance?" was right BY LUCK: it
+#     matched "how do i ... my" in the FAQ heading "How do I add a dependent to my
+#     plan". Its real words, "baby" and "insurance", aren't in the documents (they
+#     say "birth" and "newborns"). An honest miss now; embeddings should fix it.
+#   - "how do I find a doctor near me?": sklearn's list drops "find", but here
+#     "Find a Provider" is the name of a feature. So we KEEP "find", and "out"
+#     (out-of-network vs in-network). A generic list needs a review for YOUR domain.
+# We stop there: adding exceptions one by one until the score goes up would be
+# tuning to these 35 questions (the golden rule from the M6 challenge set).
+#
+# Two things that DON'T change:
+#   1. The FULL text is kept. Each chunk exists in two forms:
+#        chunk.text (kept exactly as written; in step 5, this is what the LLM reads):
+#          "...in vitro fertilization (IVF) and egg freezing, is not covered under this plan."
+#        the words BM25 searches with (only used to FIND the chunk):
+#          [..., 'vitro', 'fertilization', 'ivf', 'egg', 'freezing', 'covered', 'plan']
+#      "not" is gone from the search words, but chunk.text still says "is not covered".
+#      Losing "not" costs nothing in search: keyword search can't understand it anyway.
+#      "Is IVF covered?" and "Is IVF not covered?" both become ['ivf', 'covered'], and
+#      both SHOULD find the same section, since it answers both questions.
+#   2. Chunks and questions go through the SAME tokenize(), so both sides agree on
+#      what a word is. If they didn't, nothing would match. Example on Ben's documents:
+#        tokenize("Is IVF covered?")  -> ['ivf', 'covered']        best score 3.57 (the IVF section)
+#        "Is IVF covered?".split()    -> ['Is', 'IVF', 'covered?'] best score 0.0 (nothing)
+#      The index holds 'ivf', so 'IVF' (capital letters) and 'covered?' (with a "?")
+#      never match. Same idea as _normalize() for the emergency classifier in M6:
+#      prepare data the same way when building and when using.
+STOPWORDS = ENGLISH_STOP_WORDS - {"find", "out"}
+
+
 def tokenize(text: str) -> list[str]:
-    """'Is IVF covered?' -> ['is', 'ivf', 'covered']: lowercase words and numbers."""
-    return re.findall(r"[a-z0-9]+", text.lower())
+    """'Is IVF covered?' -> ['ivf', 'covered']: lowercase words and numbers, no stopwords."""
+    return [word for word in re.findall(r"[a-z0-9]+", text.lower()) if word not in STOPWORDS]
 
 
 def documents_for_member(member_id: str) -> tuple[str, ...]:
@@ -114,7 +181,8 @@ def documents_for_member(member_id: str) -> tuple[str, ...]:
 # "ivf" appears in 1 of Asha's 46 chunks, "covered" in 24, so "ivf" counts far more.
 #
 # BM25 changes HOW MUCH a matching word counts, in two ways. The numbers below are
-# from Asha's 46 real chunks (average length 48 words), with the default settings.
+# from Asha's 46 real chunks, with the default settings. Lengths are counted after
+# stopwords are removed (average 27 words).
 #
 #   1. SATURATION: saying a word again adds less and less.
 #      "tier" appears 6 times in "Prescription drugs" (Tier 1, Tier 2, ...).
@@ -125,17 +193,32 @@ def documents_for_member(member_id: str) -> tuple[str, ...]:
 #      one that says it once. And a chunk shouldn't win just by repeating a word.
 #
 #   2. LENGTH: a match in a SHORT chunk counts more than the same match in a long one.
-#        the word said once, in a:   21-word chunk: 1.34   48 words: 1.0   83 words: 0.75
+#        the word said once, in a:   13-word chunk: 1.31   27 words: 1.0   54 words: 0.69
 #      Why: a short section that mentions a word is probably ABOUT it; a long one may
 #      only mention it in passing.
 #      Real example, query "counseling" (the word appears ONCE in each section):
-#        3.10  PROGRAMS#employee-assistance-program   (40 words)
-#        2.69  GOLD-PPO#behavioral-health-services    (55 words)
+#        3.05  PROGRAMS#employee-assistance-program   (24 words)
+#        2.26  GOLD-PPO#behavioral-health-services    (44 words)
 #      Same word, same count, same rarity: only the length differs, so the shorter wins.
 #
 #   FOR INTERVIEWS: BM25 has two knobs. k1 (default 1.5) controls saturation: how
 #   fast repeats stop counting. b (default 0.75) controls length: 0 = ignore length,
 #   1 = full adjustment.
+#
+#   MEASURED against plain TF-IDF (sklearn TfidfVectorizer + cosine similarity),
+#   with the same chunks, the same words and the same 35 questions:
+#                                  recall@1  recall@3  MRR
+#     TF-IDF, stopwords removed      0.54      0.69    0.60
+#     BM25,   stopwords removed      0.54      0.69    0.61   <- a tie
+#     (before stopword removal, TF-IDF was AHEAD: recall@3 0.63 vs 0.57)
+#   Why no gain HERE: BM25's two fixes matter for LONG documents of very different
+#   lengths, where words repeat. Our chunks are single sections (13-54 words) and
+#   words rarely repeat ("tier" 6 times is the exception). sklearn's TF-IDF also
+#   already adjusts for length: cosine similarity divides by the vector's length.
+#   And both are keyword methods, so both miss "therapist" vs "psychotherapy".
+#   We keep BM25 because it's the standard for keyword search (Elasticsearch,
+#   OpenSearch) and for hybrid search in step 4, and it holds up on long, uneven
+#   documents. But we don't claim it improved OUR numbers.
 #
 # STRENGTH: exact terms. "IVF", "tier" and "CPAP" each appear in just one section,
 # so a query with them goes straight there.
@@ -150,9 +233,10 @@ def documents_for_member(member_id: str) -> tuple[str, ...]:
 #   1. doc_ids = ("SILVER-HMO", "DENTAL-PPO", "FAQ", "PROGRAMS")
 #   2. load_chunks() on each file: 15 + 8 + 11 + 6 = 40 chunks, in one list
 #   3. each chunk becomes a list of words:
-#        "About this plan. SILVER-HMO is a ..." -> ['about', 'this', 'plan', 'silver', ...]
+#        "About this plan. SILVER-HMO is a ..." -> ['plan', 'silver', 'hmo', 'health', ...]
+#        (stopwords such as "about", "this", "is", "a" are dropped)
 #   4. BM25Okapi(those 40 word lists) counts everything a search will need:
-#        - each chunk's length (63, 72, 57, ... words) and the average (47.2)
+#        - each chunk's length (37, 38, 34, ... words) and the average (27.1)
 #        - how often each word appears in each chunk (chunk 0: 'plan': 3, 'hmo': 2, ...)
 #        - how rare each word is: idf of 'ivf' = 3.27 (in 1 chunk), 'covered' = 0.0 (everywhere)
 #
@@ -192,20 +276,24 @@ def _index(doc_ids: tuple[str, ...]) -> _Index:
     #   "## Rewards program": without headings, "rewards program" found the tobacco
     #     cessation PROGRAM instead.
     # MEASURED on the 35-question eval set (scripts/eval_policy_search.py):
-    #                       recall@1  recall@3  MRR
-    #   with headings         0.51      0.57    0.54
-    #   without headings      0.46      0.66    0.54
-    # MIXED, not a clear win: headings put the right section FIRST more often, but
-    # the FAQ's question-style headings ("Can I see my dependents' claims?") add
-    # common words that pull FAQ sections into the top 3 of unrelated questions.
-    # "what" appears in only a few chunks (FAQ headings), so BM25 treats it as an
-    # important word. That's the stopword problem (step 2b), so we re-measure after it.
-    # LESSON: on 13 hand-picked questions, headings looked like a clear win (7 -> 8
-    # right). Small samples mislead; that's why we built the eval set.
+    #                                    recall@1  recall@3  MRR
+    #   before removing stopwords:
+    #     with headings                    0.51      0.57    0.54
+    #     without headings                 0.46      0.66    0.54   <- headings HURT recall@3
+    #   after removing stopwords (now):
+    #     with headings                    0.54      0.69    0.61   <- used
+    #     without headings                 0.54      0.66    0.60
+    # Before, the FAQ's question-style headings ("Can I see my dependents' claims?")
+    # added common words ("can", "i", "see", "my") that pulled FAQ sections into the
+    # top 3 of unrelated questions. With stopwords gone, headings help a little (one
+    # question, so within noise, but no longer harmful), so we keep them.
+    # LESSONS: on 13 hand-picked questions, headings first looked like a clear win
+    # (7 -> 8 right); small samples mislead, which is why we built the eval set. And
+    # one change can flip the effect of another, so re-measure earlier choices too.
     #
     # PYTHON, one chunk at a time:
     #   f"{c.section}. {c.text}" -> "About this plan. GOLD-PPO is a preferred ..."
-    #   tokenize(...)            -> ['about', 'this', 'plan', 'gold', 'ppo', ...]
+    #   tokenize(...)            -> ['plan', 'gold', 'ppo', 'preferred', ...]
     #   [... for c in chunks]    -> a list of word lists, one per chunk
     # BM25Okapi(tokenized) counts lengths, word counts and rarity (see above), and
     # _Index(...) packs the chunks and those counts together.

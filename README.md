@@ -98,7 +98,7 @@ Known limitations:
 | M3 | LLM agent | Tool calling via OpenRouter, parallel tool execution, retries, spend cap, no-LLM fallback; LangGraph version with multi-turn memory | Done |
 | M5 | Test suite | Async tests, fake LLM, security, guardrail and concurrency tests | Done |
 | M6 | Emergency detector | Rules + classifier, threshold tuned for a recall target, fixed safety reply | Done: two-level safety layer, recall 43% → 98% (cross-validated) |
-| M8 | Policy RAG | Hybrid search (BM25 + embeddings), reranker, citations, abstention | In progress: documents, chunking and BM25 search done; baseline on 35 labeled questions is recall@3 0.57 (1.00 with the documents' own words, 0.25 with members' own words) |
+| M8 | Policy RAG | Hybrid search (BM25 + embeddings), reranker, citations, abstention | In progress: documents, chunking and BM25 search done. On 35 labeled questions, recall@3 went from 0.57 to 0.69 with stopword removal (members' own words: 0.25 → 0.45) |
 | M10 | Evals and CI gate | Golden set (about 50 cases to start), LLM-judge rubric, GitHub Actions blocks regressions | |
 | M11 | Deploy | Docker, hosted demo, rate limiting | |
 

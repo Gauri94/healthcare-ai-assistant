@@ -7,7 +7,7 @@ Quality is measured over many questions by scripts/eval_policy_search.py.
 
 import pytest
 
-from app.policy_search import POLICY_DIR, documents_for_member, load_chunks, search_policy
+from app.policy_search import POLICY_DIR, documents_for_member, load_chunks, search_policy, tokenize
 
 ASHA, BEN = "M123", "M456"
 
@@ -68,7 +68,9 @@ def test_same_question_gets_each_plans_own_answer():
     ben = search_policy(BEN, "Is IVF covered?")[0].chunk
     assert (asha.doc_id, ben.doc_id) == ("GOLD-PPO", "SILVER-HMO")
     assert "up to three IVF cycles" in asha.text
-    assert "not covered" in ben.text
+    # Stopwords ("is", "not", "this") are dropped only from the words we SEARCH with.
+    # The text must stay exactly as written: in step 5, it's what the LLM reads.
+    assert "is not covered under this plan" in ben.text
 
 
 @pytest.mark.parametrize("question, chunk_id", [
@@ -80,6 +82,19 @@ def test_exact_terms_find_the_right_section(question, chunk_id):
     hits = search_policy(ASHA, question)
     assert hits[0].chunk.chunk_id == chunk_id
     assert hits == sorted(hits, key=lambda h: h.score, reverse=True)  # best first
+
+
+def test_tokenize_drops_stopwords_but_keeps_domain_words():
+    assert tokenize("Can I see a therapist?") == ["therapist"]
+    # "find" (Find a Provider) and "out" (out-of-network) are in sklearn's stopword
+    # list, but they carry meaning in health plan text, so we keep them.
+    assert tokenize("How do I find an out-of-network doctor?") == ["find", "out", "network", "doctor"]
+
+
+def test_question_made_only_of_stopwords_finds_nothing():
+    # Before stopword removal, this matched FAQ headings ("How do I...", "What is...")
+    # on common words alone, and returned a confident but meaningless answer.
+    assert search_policy(ASHA, "What can I do?") == []
 
 
 def test_no_matching_words_returns_nothing():

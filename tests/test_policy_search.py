@@ -2,7 +2,7 @@
 
 SDET framing: like the classifier tests in test_safety.py, these check the
 CONTRACT (chunking, document isolation, empty results), not search QUALITY.
-Quality is measured over many questions by a separate evaluation (M8 step 2).
+Quality is measured over many questions by scripts/eval_policy_search.py.
 """
 
 import pytest

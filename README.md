@@ -39,7 +39,7 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 | `scripts/show_graph.py` | Prints the LangGraph agent as a Mermaid diagram |
 | `scripts/eval_emergency_rules.py` | Confusion matrix, recall and precision of the emergency rules on labeled data |
 | `scripts/train_emergency_classifier.py` | Trains the TF-IDF + logistic regression classifier, cross-validates it, picks the threshold for a 98% recall target, checks the challenge set and saves the model |
-| `scripts/try_policy_search.py` | Member-style questions against the policy search, showing hits and misses |
+| `scripts/eval_policy_search.py` | Measures the policy search on 35 labeled questions: recall@1, recall@3 and MRR, plus the misses |
 | `data/` | Labeled synthetic messages for the emergency detector (training set and held-out challenge set) |
 | `data/policies/` | Synthetic documents for RAG: medical plans (GOLD-PPO, SILVER-HMO), dental, vision, member FAQ and benefit programs |
 | `models/` | The trained classifier and its threshold, saved by the training script and loaded at startup |
@@ -98,7 +98,7 @@ Known limitations:
 | M3 | LLM agent | Tool calling via OpenRouter, parallel tool execution, retries, spend cap, no-LLM fallback; LangGraph version with multi-turn memory | Done |
 | M5 | Test suite | Async tests, fake LLM, security, guardrail and concurrency tests | Done |
 | M6 | Emergency detector | Rules + classifier, threshold tuned for a recall target, fixed safety reply | Done: two-level safety layer, recall 43% → 98% (cross-validated) |
-| M8 | Policy RAG | Hybrid search (BM25 + embeddings), reranker, citations, abstention | In progress: plan documents, chunking and BM25 search done |
+| M8 | Policy RAG | Hybrid search (BM25 + embeddings), reranker, citations, abstention | In progress: documents, chunking and BM25 search done; baseline on 35 labeled questions is recall@3 0.57 (1.00 with the documents' own words, 0.25 with members' own words) |
 | M10 | Evals and CI gate | Golden set (about 50 cases to start), LLM-judge rubric, GitHub Actions blocks regressions | |
 | M11 | Deploy | Docker, hosted demo, rate limiting | |
 

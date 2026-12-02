@@ -191,10 +191,17 @@ def _index(doc_ids: tuple[str, ...]) -> _Index:
     #     search for "exclusions" finds nothing; with them, it finds the Exclusions sections.
     #   "## Rewards program": without headings, "rewards program" found the tobacco
     #     cessation PROGRAM instead.
-    #   Asha's try-script questions: 7 right without headings, 8 with.
-    # A small boost, not a cure: "what are the exclusions" still ranks the FAQ "What is
-    # an EOB?" first. "what" appears in only a few chunks (FAQ headings), so BM25
-    # treats it as an important word. That's the stopword problem, measured in step 2.
+    # MEASURED on the 35-question eval set (scripts/eval_policy_search.py):
+    #                       recall@1  recall@3  MRR
+    #   with headings         0.51      0.57    0.54
+    #   without headings      0.46      0.66    0.54
+    # MIXED, not a clear win: headings put the right section FIRST more often, but
+    # the FAQ's question-style headings ("Can I see my dependents' claims?") add
+    # common words that pull FAQ sections into the top 3 of unrelated questions.
+    # "what" appears in only a few chunks (FAQ headings), so BM25 treats it as an
+    # important word. That's the stopword problem (step 2b), so we re-measure after it.
+    # LESSON: on 13 hand-picked questions, headings looked like a clear win (7 -> 8
+    # right). Small samples mislead; that's why we built the eval set.
     #
     # PYTHON, one chunk at a time:
     #   f"{c.section}. {c.text}" -> "About this plan. GOLD-PPO is a preferred ..."

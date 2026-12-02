@@ -1,0 +1,36 @@
+member_id,question,expected,style
+M123,"Is IVF covered?",GOLD-PPO#fertility-and-assisted-reproductive-technology,same_words
+M123,"How much is a generic prescription?",GOLD-PPO#prescription-drugs,same_words
+M123,"What is the emergency room copay?",GOLD-PPO#emergency-care,same_words
+M123,"Do I need prior authorization for an MRI?",GOLD-PPO#prior-authorization,same_words
+M123,"How many physical therapy visits do I get per year?",GOLD-PPO#rehabilitation-services,same_words
+M123,"Are hearing aids covered?",GOLD-PPO#exclusions,same_words
+M123,"Are braces covered for my son?",DENTAL-PPO#orthodontics,same_words
+M123,"How often are dental cleanings covered?",DENTAL-PPO#preventive-and-diagnostic-care,same_words
+M123,"What is an EOB?",FAQ#what-is-an-explanation-of-benefits-eob,same_words
+M123,"Is there a program to help me quit smoking?",PROGRAMS#tobacco-cessation-program,same_words
+M123,"Is LASIK covered?",VISION-PLUS#laser-vision-correction,same_words
+M456,"Is IVF covered?",SILVER-HMO#fertility-and-assisted-reproductive-technology,same_words
+M456,"What if I see a specialist without a referral?",SILVER-HMO#specialist-visits,same_words
+M456,"Can I go to an out-of-network doctor?",SILVER-HMO#out-of-network-care,same_words
+M456,"What is the difference between a copay and coinsurance?",FAQ#what-is-the-difference-between-a-copay-and-coinsurance,same_words
+M123,"Can I see a therapist?",GOLD-PPO#behavioral-health-services,own_words
+M123,"Does my plan pay for a wheelchair?",GOLD-PPO#durable-medical-equipment,own_words
+M123,"I feel really down and want to talk to someone",GOLD-PPO#behavioral-health-services|PROGRAMS#employee-assistance-program,own_words
+M123,"can I get my tummy tucked",GOLD-PPO#exclusions,own_words
+M123,"how long does the plan take to approve an MRI",GOLD-PPO#prior-authorization,own_words
+M123,"The plan said no to my surgery. What can I do?",GOLD-PPO#appeals,own_words
+M123,"can I do a video call with a doctor?",GOLD-PPO#telehealth,own_words
+M123,"my tooth needs to be pulled, how much will I pay?",DENTAL-PPO#basic-services,own_words
+M123,"how often can I get new glasses?",VISION-PLUS#eyeglasses,own_words
+M123,"I lost my insurance card",FAQ#how-do-i-request-a-new-id-card,own_words
+M123,"can I look at my 20 year old daughter's claims",FAQ#can-i-see-my-dependents-claims,own_words
+M123,"I just had a baby, how do I put her on my insurance?",FAQ#how-do-i-add-a-dependent-to-my-plan,own_words
+M123,"I'm pregnant, is there any support?",PROGRAMS#maternity-program,own_words
+M456,"do I need my doctor's permission to see a psychiatrist?",SILVER-HMO#behavioral-health-services,own_words
+M456,"I twisted my ankle, where can I go on a weekend that isn't the ER?",SILVER-HMO#urgent-care,own_words
+M456,"Is a gastric bypass covered?",SILVER-HMO#exclusions,own_words
+M456,"What's the most the dental plan will pay in a year?",DENTAL-PPO#annual-maximum-and-dental-accumulator,own_words
+M456,"can I get my teeth whitened?",DENTAL-PPO#exclusions,own_words
+M456,"how do I find a doctor near me?",FAQ#how-do-i-find-an-in-network-provider,own_words
+M456,"I'm diabetic, is there anything that can help me?",PROGRAMS#diabetes-management-program,own_words

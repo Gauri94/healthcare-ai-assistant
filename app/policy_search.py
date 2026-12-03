@@ -57,10 +57,12 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+import numpy as np
 from rank_bm25 import BM25Okapi
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 
 from app import data
+from app.embeddings import embed_passages, embed_query
 
 POLICY_DIR = Path(__file__).resolve().parent.parent / "data" / "policies"
 
@@ -146,6 +148,11 @@ def load_chunks(path: Path) -> list[PolicyChunk]:
 #      The index holds 'ivf', so 'IVF' (capital letters) and 'covered?' (with a "?")
 #      never match. Same idea as _normalize() for the emergency classifier in M6:
 #      prepare data the same way when building and when using.
+#
+# KNOWN ISSUE (found in step 3, to fix in step 5 with "nothing found" handling):
+# "what's" becomes ['what', 's'], and the stray 's' matches "plan's", "provider's"...
+# So BM25 returns 3 results for "what's the weather in Paris?". Dropping one-letter
+# words would fix it (but keep digits, for "Tier 1").
 STOPWORDS = ENGLISH_STOP_WORDS - {"find", "out"}
 
 
@@ -314,3 +321,83 @@ def search_policy(member_id: str, query: str, k: int = 3) -> list[SearchHit]:
     # NO matching words returns [] (nothing found), which step 5 turns into
     # "I couldn't find that in your plan documents" instead of a guess.
     return [SearchHit(chunk, float(score)) for chunk, score in ranked[:k] if score > 0]
+
+
+# =============================================================================
+# Semantic search with embeddings (M8 step 3)
+# =============================================================================
+# CONCEPT (SEMANTIC SEARCH): instead of matching WORDS, compare MEANINGS.
+#   1. Once per set of documents: turn every chunk into a vector (app/embeddings.py).
+#   2. Per question: turn the question into a vector the same way.
+#   3. Score = cosine similarity between the question and each chunk; best first.
+#
+# CONCEPT (BI-ENCODER vs CROSS-ENCODER), with real runs on Asha's 46 sections:
+#   BI-ENCODER (what we use): the model reads each section ALONE, once, and turns it
+#     into a vector that is stored in advance. A question is also read alone: 1 model
+#     run, then 46 cheap dot products. About 4 ms per question.
+#     Like a library catalogue: every book's card is written once, in advance, and
+#     you compare your question with the cards.
+#   CROSS-ENCODER (a "reranker"): the model reads the question and ONE section
+#     TOGETHER and gives one relevance score. Seeing both at once, it can judge how
+#     they relate, but it needs 1 model run PER SECTION, PER QUESTION, and nothing can
+#     be prepared in advance (it doesn't know the question yet).
+#     46 sections: 138 ms. 1 million sections: about 50 minutes per question.
+#     Like a librarian who reads your question next to every book.
+#   In practice you use BOTH: the bi-encoder shortlists (say the top 10), and the
+#   reranker re-orders only those (29 ms here). That's step 6 (optional).
+#   "More accurate" must be MEASURED, not assumed. A small reranker
+#   (ms-marco-MiniLM-L-6-v2, trained on web searches) fixed "I feel really down and
+#   want to talk to someone" (employee assistance program, 1st) but made "my tooth
+#   needs to be pulled, how much will I pay?" worse (orthodontics, 1st).
+#
+# Unlike BM25, the embedding model gets the FULL text, stopwords included: it was
+# trained on whole sentences, and words like "not" carry meaning for it.
+# (tokenize() and STOPWORDS above are for BM25 only.)
+#
+# NO VECTOR DATABASE NEEDED (yet): with 61 chunks, one matrix multiplication scores
+# every chunk exactly, in well under a millisecond. Vector databases (pgvector,
+# Qdrant, FAISS...) matter with millions of chunks, where they use APPROXIMATE
+# nearest-neighbour search to stay fast.
+#
+# MEASURED on the 35-question eval set (scripts/eval_policy_search.py):
+#                            recall@1  recall@3  MRR    recall@3, members' own words
+#   BM25 (keywords)            0.54      0.69    0.61     0.45
+#   Embeddings (meaning)       0.86      0.94    0.89     0.90
+# 15 questions improved: therapist, psychiatrist, wheelchair, glasses, tummy tuck,
+# gastric bypass, baby, diabetic, twisted ankle... Misses (not in top 3): 11 -> 2.
+# ONE REGRESSION: "my tooth needs to be pulled, how much will I pay?"
+#   BM25 ranked "Basic services" 1st thanks to the exact word "tooth" ("simple tooth
+#   extractions"). The embedding model focuses on the MEANING of "how much will I
+#   pay" and ranks "Annual maximum" 1st ("the plan pays up to $1,500"); "Basic
+#   services" comes 5th. Keywords and meaning catch DIFFERENT things, which is the
+#   case for combining them: hybrid search (step 4).
+# CAVEATS: 0.94 = 33 of 35 questions, on a development set I wrote, over short,
+# clean synthetic documents. Real documents and real members will score lower.
+#
+# KNOWN LIMIT, important for step 5: embeddings ALWAYS return k results. BM25 returns
+# [] for "xyz qqq" (no shared words); embeddings return 3 sections scoring 0.49, about
+# as high as a real but weak match. Deciding "nothing relevant was found" needs a
+# separate check, which step 5 adds.
+#
+# Measured on this laptop: loading the model and embedding all chunks for both
+# members takes about 0.7 s (once per process); each search after that, about 2 ms.
+@lru_cache(maxsize=None)
+def _vectors(doc_ids: tuple[str, ...]) -> np.ndarray:
+    """One vector per chunk, in the SAME order as _index(doc_ids).chunks."""
+    chunks = _index(doc_ids).chunks
+    # Same contextual header as BM25: heading + paragraph.
+    return embed_passages([f"{c.section}. {c.text}" for c in chunks])
+
+
+def semantic_search(member_id: str, query: str, k: int = 3) -> list[SearchHit]:
+    """The k sections whose MEANING is closest to the question, best first."""
+    # SECURITY: same documents_for_member() as BM25, so the same plan isolation.
+    doc_ids = documents_for_member(member_id)
+    chunks = _index(doc_ids).chunks
+    # NUMPY: @ = matrix multiplication. (46 x 384 table for Asha, one row per section)
+    # @ (384 numbers for the question) -> 46 scores: each row's dot product with the
+    # question (multiply matching numbers, add them up). All vectors have length 1,
+    # so each score is the cosine similarity. (Ben has 40 sections, so 40 scores.)
+    scores = _vectors(doc_ids) @ embed_query(query)
+    ranked = sorted(zip(chunks, scores), key=lambda pair: pair[1], reverse=True)
+    return [SearchHit(chunk, float(score)) for chunk, score in ranked[:k]]

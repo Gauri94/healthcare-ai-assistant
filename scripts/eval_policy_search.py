@@ -52,7 +52,9 @@ RESULTS LOG: one change at a time, each measured on the same 35 questions.
                                               recall@1  recall@3   MRR   recall@3 own words
     2a  BM25 baseline                           0.51      0.57    0.54        0.25
     2b  + stopwords removed (keep find, out)    0.54      0.69    0.61        0.45
-  (Details and the regressions we checked are in app/policy_search.py, at STOPWORDS.)
+    3   embeddings instead (bge-small)          0.86      0.94    0.89        0.90
+  (Details and the regressions we checked are in app/policy_search.py, at STOPWORDS
+  for 2b and at semantic_search for 3.)
   Checked, not adopted: plain TF-IDF instead of BM25 in the 2b setup scored
   0.54 / 0.69 / 0.60, a tie (see the BM25 comment in app/policy_search.py).
 
@@ -76,7 +78,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from app.policy_search import SearchHit, search_policy
+from app.policy_search import SearchHit, search_policy, semantic_search
 
 EVAL_PATH = Path(__file__).resolve().parent.parent / "data" / "policy_eval.csv"
 K = 3  # step 5 will give the LLM the top 3 sections
@@ -154,10 +156,18 @@ def report(results: pd.DataFrame, k: int = K) -> None:
         print(f"      ranked 1st:  {top if isinstance(top, str) else '(nothing found)'}")
 
 
+SEARCHES: dict[str, SearchFn] = {
+    "BM25 (keywords, stopwords removed)": search_policy,
+    "Embeddings (meaning, bge-small)": semantic_search,
+}
+
+
 def main() -> None:
-    results = evaluate()
-    print(f"Policy search (BM25, stopwords removed): {len(results)} questions, top {K}\n")
-    report(results)
+    # Same questions, same metrics, one report per search method.
+    for name, search in SEARCHES.items():
+        results = evaluate(search=search)
+        print(f"\n=== {name}: {len(results)} questions, top {K}\n")
+        report(results)
 
 
 if __name__ == "__main__":

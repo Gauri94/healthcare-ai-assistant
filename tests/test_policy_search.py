@@ -7,9 +7,14 @@ Quality is measured over many questions by scripts/eval_policy_search.py.
 
 import pytest
 
-from app.policy_search import POLICY_DIR, documents_for_member, load_chunks, search_policy, tokenize
+from app.policy_search import (
+    POLICY_DIR, documents_for_member, load_chunks, search_policy, semantic_search, tokenize,
+)
 
 ASHA, BEN = "M123", "M456"
+
+# Both search methods must keep the same security properties.
+BOTH_SEARCHES = pytest.mark.parametrize("search", [search_policy, semantic_search], ids=["bm25", "embeddings"])
 
 SECTIONS_PER_DOCUMENT = {
     "GOLD-PPO": 15, "SILVER-HMO": 15, "DENTAL-PPO": 8, "VISION-PLUS": 6, "FAQ": 11, "PROGRAMS": 6,
@@ -52,13 +57,17 @@ FORBIDDEN = {ASHA: {"SILVER-HMO"}, BEN: {"GOLD-PPO", "VISION-PLUS"}}
     "out-of-network care", "eye exam and glasses", "dental cleanings",
 ])
 @pytest.mark.parametrize("member", [ASHA, BEN])
-def test_search_never_returns_another_plans_documents(member, question):
-    hits = search_policy(member, question, k=10)
+@BOTH_SEARCHES
+def test_search_never_returns_another_plans_documents(search, member, question):
+    hits = search(member, question, k=10)
     assert not any(hit.chunk.doc_id in FORBIDDEN[member] for hit in hits)
 
 
-def test_member_without_vision_plan_gets_no_vision_sections():
-    hits = search_policy(BEN, "how often can I get new eyeglasses and contact lenses", k=10)
+@BOTH_SEARCHES
+def test_member_without_vision_plan_gets_no_vision_sections(search):
+    # Embeddings make this test stronger: they ALWAYS return k results, and "eyeglasses"
+    # is close in meaning to the vision sections, so any leak would show up here.
+    hits = search(BEN, "how often can I get new eyeglasses and contact lenses", k=10)
     assert hits, "expected some (non-vision) results"
     assert not any(hit.chunk.doc_id == "VISION-PLUS" for hit in hits)
 
@@ -110,3 +119,26 @@ def test_unknown_member_is_an_error_not_an_empty_result():
     # An empty list would look like "nothing in your plan covers this": misleading.
     with pytest.raises(ValueError, match="M999"):
         search_policy("M999", "Is IVF covered?")
+
+
+# --- Semantic search (M8 step 3) ---------------------------------------------
+
+def test_semantic_search_finds_a_section_with_no_shared_words():
+    # The reason we added embeddings: BM25 finds NOTHING here (the plan says
+    # "psychotherapy", never "therapist").
+    assert search_policy(ASHA, "Can I see a therapist?") == []
+    top3 = [hit.chunk.chunk_id for hit in semantic_search(ASHA, "Can I see a therapist?")]
+    assert "GOLD-PPO#behavioral-health-services" in top3
+
+
+def test_semantic_search_always_returns_k_results_even_for_nonsense():
+    # A KNOWN LIMIT, pinned down so step 5 can't forget it: unlike BM25, embeddings
+    # never say "nothing found". Deciding that needs a separate check.
+    assert search_policy(ASHA, "xyz qqq") == []
+    assert len(semantic_search(ASHA, "xyz qqq", k=3)) == 3
+
+
+def test_semantic_search_results_are_best_first():
+    hits = semantic_search(BEN, "Is IVF covered?", k=5)
+    assert hits[0].chunk.chunk_id == "SILVER-HMO#fertility-and-assisted-reproductive-technology"
+    assert hits == sorted(hits, key=lambda h: h.score, reverse=True)

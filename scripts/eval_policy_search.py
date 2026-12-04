@@ -57,6 +57,10 @@ RESULTS LOG: one change at a time, each measured on the same 35 questions.
                                                                                     2 of its 1st places are
                                                                                     tie-break luck)
     4   hybrid, score fusion (alpha 0.8)        0.86      0.97    0.90        0.95   <- used
+    5a  contraction endings removed ('s, 'm, 't)                                    no change for BM25,
+                                                                                    embeddings or hybrid;
+                                                                                    RRF 0.80 -> 0.77 (one
+                                                                                    lucky tie gone)
   (Details and the regressions we checked are in app/policy_search.py, at STOPWORDS
   for 2b, at semantic_search for 3 and at hybrid_search for 4.)
   Checked, not adopted: plain TF-IDF instead of BM25 in the 2b setup scored

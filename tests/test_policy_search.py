@@ -104,6 +104,31 @@ def test_tokenize_drops_stopwords_but_keeps_domain_words():
     assert tokenize("How do I find an out-of-network doctor?") == ["find", "out", "network", "doctor"]
 
 
+# M8 step 5a: contraction endings ('s, 'm, 't...) are removed, and nothing else is.
+# SDET: each case guards one piece of the regex; deleting that piece breaks it
+# (mutation-tested). The quote example is 'specialist', not 'covered', on purpose:
+# only a quoted word starting with an ending letter ("s") tests the \b.
+@pytest.mark.parametrize("text, expected", [
+    ("what's the weather in Paris?", ["weather", "paris"]),    # no stray 's'
+    ("what’s the weather in Paris?", ["weather", "paris"]),    # curly apostrophe (phones)
+    ("WHAT'S THE WEATHER IN PARIS?", ["weather", "paris"]),    # capitals: lowercased first
+    ("I'm diabetic", ["diabetic"]),                            # no stray 'm'
+    ("I'll need an x-ray", ["need", "x", "ray"]),              # the one-letter 'x' is KEPT
+    ("Is Tier 1 cheaper?", ["tier", "1", "cheaper"]),          # digits kept
+    ("the subscriber's dependents' claims", ["subscriber", "dependents", "claims"]),
+    ("my 'specialist' visit", ["specialist", "visit"]),        # a quote mark isn't a contraction:
+                                                               # 's is followed by more letters
+])
+def test_tokenize_removes_contraction_endings_and_nothing_else(text, expected):
+    assert tokenize(text) == expected
+
+
+def test_a_stray_s_no_longer_matches_the_plans_possessive():
+    # Before 5a this returned 3 sections: the 's' of "what's" matched "plan's".
+    # Our documents can't answer it, so keyword search should find nothing.
+    assert search_policy(ASHA, "what's the weather in Paris?") == []
+
+
 def test_question_made_only_of_stopwords_finds_nothing():
     # Before stopword removal, this matched FAQ headings ("How do I...", "What is...")
     # on common words alone, and returned a confident but meaningless answer.

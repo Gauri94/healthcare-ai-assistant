@@ -152,17 +152,53 @@ def load_chunks(path: Path) -> list[PolicyChunk]:
 #      never match. Same idea as _normalize() for the emergency classifier in M6:
 #      prepare data the same way when building and when using.
 #
-# KNOWN ISSUE (found in step 3, to fix in step 5 with "nothing found" handling):
-# "what's" becomes ['what', 's'], and the stray 's' matches "plan's", "provider's"...
-# So BM25 returns 3 results for "what's the weather in Paris?". "I'm" leaves a stray
-# 'm' the same way. Dropping one-letter words would fix it (but keep digits, for
-# "Tier 1").
 STOPWORDS = ENGLISH_STOP_WORDS - {"find", "out"}
+
+# CONTRACTIONS (M8 step 5a): the bug found in step 3. [a-z0-9]+ treats the apostrophe
+# as a gap between words, so the letters after it became words of their own:
+#   "what's the weather in Paris?"  -> ['s', 'weather', 'paris']
+#   "I'm diabetic, ..."             -> ['m', 'diabetic', 'help']
+#   "I don't have my card"          -> ['don', 't', 'card']
+# The documents have the same leftover 's' 10 times ("plan's" x7, "subscriber's",
+# "provider's", "phone's"), so a stray 's' in a question MATCHED them: BM25 returned
+# 3 sections for the weather in Paris, a question our documents can't answer. That
+# matters for step 5b, where "nothing matched" should mean "nothing relevant".
+#
+# THE OBVIOUS FIX WAS WRONG for our data: "drop one-letter words" (keeping digits for
+# "Tier 1"). Listing every short word in the documents first showed the other one:
+# 'x', from "X-rays" (DENTAL-PPO). Dropping it, "I'll need an x-ray" -> ['ray'], which
+# no longer matches anything. (Same lesson as keeping "find" and "out" above: check a
+# generic rule against YOUR documents.) So we remove only the actual cause, the
+# contraction endings, and every other word stays.
+#
+# REGEX, piece by piece:   ['’]  (s|m|t|d|ll|ve|re)  \b
+#   ['’]                  a straight OR a curly apostrophe. Phones often type the curly
+#                         one: "what’s" must behave like "what's".
+#   (s|m|t|d|ll|ve|re)    then one of the endings: 's, 'm, 't, 'd, 'll, 've, 're
+#   \b                    and the word ENDS there (a "word boundary"). This is what keeps
+#                         quote marks safe: in "my 'specialist' visit", the apostrophe IS
+#                         followed by "s", but "pecialist" carries on, so there's no word
+#                         end after the "s" and nothing is removed.
+# Results:
+#   "what's the weather in Paris?"         -> ['weather', 'paris']    (BM25: nothing found)
+#   "I don't have my card"                 -> ['don', 'card']         ('don' is harmless:
+#                                                                      no document has it)
+#   "I'll need an x-ray"                   -> ['need', 'x', 'ray']    ('x' kept)
+#   "the subscriber's dependents' claims"  -> ['subscriber', 'dependents', 'claims']
+#
+# MEASURED on the 35-question eval set: no change at all. BM25 0.54 / 0.69 / 0.61 and
+# hybrid 0.86 / 0.97 / 0.90, the same as before, and no question changed rank. This is
+# a CORRECTNESS fix (no false matches on a stray letter), not a recall gain, and we
+# say so rather than look for a number that went up.
+CONTRACTION_ENDING = re.compile(r"['’](s|m|t|d|ll|ve|re)\b")
 
 
 def tokenize(text: str) -> list[str]:
     """'Is IVF covered?' -> ['ivf', 'covered']: lowercase words and numbers, no stopwords."""
-    return [word for word in re.findall(r"[a-z0-9]+", text.lower()) if word not in STOPWORDS]
+    # PYTHON: .sub("", text) deletes every match. "what's up" -> "what up".
+    # Lowercase FIRST, so "WHAT'S" loses its ending too (the pattern looks for lowercase s).
+    text = CONTRACTION_ENDING.sub("", text.lower())
+    return [word for word in re.findall(r"[a-z0-9]+", text) if word not in STOPWORDS]
 
 
 def documents_for_member(member_id: str) -> tuple[str, ...]:
@@ -481,20 +517,27 @@ def semantic_search(member_id: str, query: str, k: int = 3) -> list[SearchHit]:
 #                                 recall@1  recall@3   MRR   recall@3 own words  misses
 #   BM25 alone                      0.54      0.69    0.61        0.45            11
 #   Embeddings alone                0.86      0.94    0.89        0.90             2
-#   Hybrid, RRF                     0.80      0.91    0.85        0.85             3
+#   Hybrid, RRF                     0.77      0.91    0.83        0.85             3
 #   Hybrid, score fusion (0.8)      0.86      0.97    0.90        0.95             1   <- used
 # RRF, the "standard" answer, made things WORSE than embeddings alone.
+# (Numbers after the step 5a tokenizer fix. In step 4, RRF measured 0.80 / 0.91 / 0.85;
+# the next paragraph explains why it moved. The other rows didn't change.)
 #
-# RRF TIES, and an honest correction: RRF's 0.80 recall@1 includes 2 LUCKY wins.
-# Swapped ranks give exactly the same score: BM25 1st + embeddings 3rd = 1/61 + 1/63,
-# and BM25 3rd + embeddings 1st = 1/63 + 1/61. Real case: "can I do a video call with
-# a doctor?"
+# RRF TIES, and an honest correction: in step 4, RRF's 0.80 recall@1 included 2 LUCKY
+# wins. Swapped ranks give exactly the same score: BM25 1st + embeddings 3rd =
+# 1/61 + 1/63, and BM25 3rd + embeddings 1st = 1/63 + 1/61. Real case: "can I do a
+# video call with a doctor?"
 #   GOLD-PPO#telehealth (right)   BM25 3rd, embeddings 1st   0.032266
 #   VISION-PLUS#eye-exams         BM25 1st, embeddings 3rd   0.032266   <- a tie
 # sorted() keeps the original order for ties, which is file order, and GOLD-PPO happens
-# to come before VISION-PLUS. Same story for the psychiatrist question. A first
-# prototype that broke ties differently (np.argsort) scored 0.74. A metric that moves
-# with tie-breaking is measuring luck: one more reason not to trust RRF here.
+# to come before VISION-PLUS. A first prototype that broke ties differently
+# (np.argsort) scored 0.74.
+# The other lucky win was "do I need my doctor's permission to see a psychiatrist?"
+# It was a tie only because the stray 's' of "doctor's" (the step 5a bug) lifted the
+# right section from 7th to 4th in BM25. Once 5a removed the 's', the tie was gone and
+# RRF ranked the right section 3rd: recall@1 0.80 -> 0.77.
+# A metric that moves with tie-breaking, or with one stray letter, is measuring luck:
+# one more reason not to trust RRF here.
 #
 # WHY RRF LOST HERE, on a real question: "how often can I get new glasses?"
 # Its BM25 words are ['new', 'glasses'], and the document says "eyeglasses", so BM25
@@ -531,13 +574,21 @@ def semantic_search(member_id: str, query: str, k: int = 3) -> list[SearchHit]:
 #
 # CHOOSING alpha WITHOUT FOOLING OURSELVES: alpha was picked on the same 35 questions
 # it's measured on, which is TUNING ON THE DEVELOPMENT SET. So we looked at every value:
-#   alpha       0.5   0.6   0.7   0.75  0.8   0.85  0.9   0.95  1.0 (= embeddings alone)
-#   recall@1    0.74  0.77  0.83  0.86  0.86  0.89  0.86  0.86  0.86
-#   recall@3    0.89  0.91  0.97  0.97  0.97  0.97  0.97  0.97  0.94
-# From 0.75 to 0.95, EVERY value is at least as good as embeddings alone on all three
-# metrics: a PLATEAU. We take a value inside it, 0.8, not the peak, 0.85: the peak is
-# one extra question (3 points), which our caveats call noise. A plateau means the
-# choice doesn't hinge on one or two lucky questions.
+#   alpha                    0.5   0.6   0.7   0.75  0.8   0.85  0.9   0.95  1.0 (= embeddings)
+#   recall@1 (step 4)        0.74  0.77  0.83  0.86  0.86  0.89  0.86  0.86  0.86
+#   recall@1 (after 5a)      0.77  0.77  0.80  0.83  0.86  0.89  0.86  0.86  0.86
+#   recall@3 (both)          0.89  0.91  0.97  0.97  0.97  0.97  0.97  0.97  0.94
+# In step 4, EVERY value from 0.75 to 0.95 was at least as good as embeddings alone on
+# all three metrics: a PLATEAU. We took a value inside it, 0.8, not the peak, 0.85: the
+# peak is one extra question (3 points), which our caveats call noise.
+# THEN THE PLATEAU MOVED: after the step 5a tokenizer fix, 0.75 dropped to 0.83 (the
+# psychiatrist question again, 1st -> 2nd), so the plateau is now 0.8 to 0.95 and 0.8
+# sits at its lower edge. We keep 0.8 anyway:
+#   - 0.9 has the same totals; it only swaps two questions (tooth 1st -> 2nd, diabetic
+#     2nd -> 1st). Moving alpha after every small change would be re-tuning on the
+#     same 35 questions.
+#   - The real lesson: one removed letter moved the edge by 0.05. 35 questions can't
+#     pin alpha down closer than about +/- 0.1. The held-out questions in M10 decide.
 #
 # HONEST VERDICT: one more question in the top 3 (0.94 -> 0.97), same recall@1. That's
 # within the noise of 35 questions. We still use hybrid because (1) no alpha on the
@@ -550,7 +601,8 @@ def semantic_search(member_id: str, query: str, k: int = 3) -> list[SearchHit]:
 # WEAKNESSES to remember:
 #   - Min-max gives BM25's best section 1.0 even when it matched only one common
 #     word ("new"). The 0.8 weight is what keeps that from taking over.
-#   - The stray 's' / 'm' tokens (KNOWN ISSUE at STOPWORDS) now feed BM25's 20%.
+#   - (Fixed in step 5a: stray 's' / 'm' tokens from "what's" / "I'm" used to feed
+#     BM25's 20%. See CONTRACTION_ENDING.)
 #   - Like embeddings, hybrid ALWAYS returns k sections, even for "xyz qqq". The
 #     "nothing relevant found" check is still step 5's job.
 #

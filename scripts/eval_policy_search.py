@@ -53,8 +53,12 @@ RESULTS LOG: one change at a time, each measured on the same 35 questions.
     2a  BM25 baseline                           0.51      0.57    0.54        0.25
     2b  + stopwords removed (keep find, out)    0.54      0.69    0.61        0.45
     3   embeddings instead (bge-small)          0.86      0.94    0.89        0.90
+    4   hybrid, reciprocal rank fusion          0.80      0.91    0.85        0.85   (measured, not used;
+                                                                                    2 of its 1st places are
+                                                                                    tie-break luck)
+    4   hybrid, score fusion (alpha 0.8)        0.86      0.97    0.90        0.95   <- used
   (Details and the regressions we checked are in app/policy_search.py, at STOPWORDS
-  for 2b and at semantic_search for 3.)
+  for 2b, at semantic_search for 3 and at hybrid_search for 4.)
   Checked, not adopted: plain TF-IDF instead of BM25 in the 2b setup scored
   0.54 / 0.69 / 0.60, a tie (see the BM25 comment in app/policy_search.py).
 
@@ -74,11 +78,15 @@ HONEST CAVEATS (good to say in an interview):
 """
 
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import pandas as pd
 
-from app.policy_search import SearchHit, search_policy, semantic_search
+from app.policy_search import (
+    HYBRID_ALPHA, SearchHit, hybrid_search, reciprocal_rank_fusion, search_policy,
+    semantic_search, weighted_score_fusion,
+)
 
 EVAL_PATH = Path(__file__).resolve().parent.parent / "data" / "policy_eval.csv"
 K = 3  # step 5 will give the LLM the top 3 sections
@@ -156,18 +164,68 @@ def report(results: pd.DataFrame, k: int = K) -> None:
         print(f"      ranked 1st:  {top if isinstance(top, str) else '(nothing found)'}")
 
 
+EMBEDDINGS = "Embeddings (meaning, bge-small)"
+HYBRID = f"Hybrid, score fusion (alpha {HYBRID_ALPHA})"
+
 SEARCHES: dict[str, SearchFn] = {
     "BM25 (keywords, stopwords removed)": search_policy,
-    "Embeddings (meaning, bge-small)": semantic_search,
+    EMBEDDINGS: semantic_search,
+    # PYTHON: partial(f, fuse=g) makes a new function that calls f(..., fuse=g).
+    # It still takes (member, question, k), so evaluate() can run it like the others.
+    "Hybrid, reciprocal rank fusion": partial(hybrid_search, fuse=reciprocal_rank_fusion),
+    HYBRID: hybrid_search,
 }
+
+
+def summary(results: dict[str, pd.DataFrame], k: int = K) -> None:
+    """One line per search method, to compare them at a glance."""
+    print(f"\n=== Summary: {len(next(iter(results.values())))} questions, top {k}\n")
+    print(f"{'':40s} {'recall@1':>9s} {f'recall@{k}':>9s} {'MRR':>6s} {'own words':>10s}")
+    for name, df in results.items():
+        s = scores(df, k)
+        own = scores(df[df["style"] == "own_words"], k)
+        print(f"{name:40s} {s['recall@1']:9.2f} {s[f'recall@{k}']:9.2f} {s['MRR']:6.2f} "
+              f"{own[f'recall@{k}']:10.2f}")
+
+
+def changes(before: pd.DataFrame, after: pd.DataFrame) -> None:
+    """SDET: list every question whose rank changed, not only the new totals.
+
+    A total can stay the same while one question gets better and another gets worse:
+    hybrid vs embeddings has the same recall@1 (0.86) for exactly that reason.
+    """
+    def rank_text(rank: float) -> str:
+        return f"not in top {K}" if pd.isna(rank) else f"rank {int(rank)}"
+
+    print()
+    for question, old, new in zip(before["question"], before["rank"], after["rank"]):
+        # NaN != NaN in Python, so "both not found" needs its own check.
+        if old != new and not (pd.isna(old) and pd.isna(new)):
+            print(f"  {rank_text(old):>12s} -> {rank_text(new):12s}  {question}")
+
+
+def sweep_alpha() -> None:
+    """Score fusion at every alpha: is 0.8 on a plateau, or one lucky peak?"""
+    print("\n=== Score fusion, alpha = weight of embeddings (1.0 = embeddings alone)\n")
+    print(f"{'alpha':>6s} {'recall@1':>9s} {f'recall@{K}':>9s} {'MRR':>6s}")
+    for alpha in (0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0):
+        fuse = partial(weighted_score_fusion, alpha=alpha)
+        s = scores(evaluate(search=partial(hybrid_search, fuse=fuse)))
+        print(f"{alpha:6.2f} {s['recall@1']:9.2f} {s[f'recall@{K}']:9.2f} {s['MRR']:6.2f}")
 
 
 def main() -> None:
     # Same questions, same metrics, one report per search method.
+    results = {}
     for name, search in SEARCHES.items():
-        results = evaluate(search=search)
-        print(f"\n=== {name}: {len(results)} questions, top {K}\n")
-        report(results)
+        results[name] = evaluate(search=search)
+        print(f"\n=== {name}: {len(results[name])} questions, top {K}\n")
+        report(results[name])
+
+    summary(results)
+    print(f"\n=== Questions whose rank changed: {EMBEDDINGS} -> {HYBRID}")
+    changes(results[EMBEDDINGS], results[HYBRID])
+    sweep_alpha()
 
 
 if __name__ == "__main__":

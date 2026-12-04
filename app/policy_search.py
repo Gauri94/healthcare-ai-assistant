@@ -53,6 +53,7 @@ need fixed-size chunks with some overlap instead.)
 """
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -81,7 +82,9 @@ class PolicyChunk:
 @dataclass(frozen=True)
 class SearchHit:
     chunk: PolicyChunk
-    score: float  # BM25 score: higher = more relevant. Only meaningful within one search.
+    # Higher = more relevant. A BM25 score, a cosine similarity or a fused score,
+    # depending on the search. Only meaningful within one search.
+    score: float
 
 
 def _slug(title: str) -> str:
@@ -151,8 +154,9 @@ def load_chunks(path: Path) -> list[PolicyChunk]:
 #
 # KNOWN ISSUE (found in step 3, to fix in step 5 with "nothing found" handling):
 # "what's" becomes ['what', 's'], and the stray 's' matches "plan's", "provider's"...
-# So BM25 returns 3 results for "what's the weather in Paris?". Dropping one-letter
-# words would fix it (but keep digits, for "Tier 1").
+# So BM25 returns 3 results for "what's the weather in Paris?". "I'm" leaves a stray
+# 'm' the same way. Dropping one-letter words would fix it (but keep digits, for
+# "Tier 1").
 STOPWORDS = ENGLISH_STOP_WORDS - {"find", "out"}
 
 
@@ -400,4 +404,219 @@ def semantic_search(member_id: str, query: str, k: int = 3) -> list[SearchHit]:
     # so each score is the cosine similarity. (Ben has 40 sections, so 40 scores.)
     scores = _vectors(doc_ids) @ embed_query(query)
     ranked = sorted(zip(chunks, scores), key=lambda pair: pair[1], reverse=True)
+    return [SearchHit(chunk, float(score)) for chunk, score in ranked[:k]]
+
+
+# =============================================================================
+# Hybrid search: BM25 + embeddings together (M8 step 4)
+# =============================================================================
+# CONCEPT (HYBRID SEARCH): run BOTH searches and combine their scores, because they
+# fail on DIFFERENT questions (measured in step 3):
+#   - Embeddings miss EXACT words. "my tooth needs to be pulled, how much will I pay?":
+#     BM25 ranks "Basic services" 1st ("simple tooth extractions"), embeddings 5th.
+#   - BM25 misses OTHER words for the same thing. "Can I see a therapist?": BM25 finds
+#     nothing (the plan says "psychotherapy"), embeddings find it.
+# Combining the two result lists is called FUSION. The catch: the two scores are on
+# different SCALES. For the tooth question, BM25 scores run from 0 to 4.19, cosine
+# similarities from 0.417 to 0.748. Add them as they are, and BM25 decides everything.
+#
+# There are two standard ways to combine them. We measured both.
+#
+# 1. RECIPROCAL RANK FUSION (RRF): ignore the scores and use only the RANKS. Each
+#    search gives every section it ranked 1 / (60 + rank), and we add them up:
+#      rank 1: 1/61 = 0.0164    rank 2: 0.0161    rank 3: 0.0159    rank 10: 0.0143
+#    (60 is the usual constant, from the paper that introduced RRF.)
+#    Why people like it: no scale problem and nothing to tune. It's the built-in
+#    hybrid option in Elasticsearch, OpenSearch and several vector databases.
+#    BM25 only ranks the sections that share a word with the question (score > 0);
+#    embeddings rank every section.
+#
+# 2. WEIGHTED SCORE FUSION: keep the scores, but first convert both to the same
+#    0-to-1 scale, then mix them 80% embeddings / 20% BM25. Step by step, on the tooth
+#    question (Asha, 46 sections; 4 of them shown):
+#
+#    THE PROBLEM: the raw scores live on different scales.
+#      BM25 scores run from 0 to 4.19 (big gaps). Embeddings run from 0.417 to 0.748
+#      (everything squeezed into a narrow band).
+#                                          BM25    embeddings   raw sum
+#        DENTAL-PPO#basic-services (right) 4.19    0.696        4.89
+#        DENTAL-PPO#annual-maximum-...     0.00    0.748        0.75
+#        DENTAL-PPO#major-services         0.00    0.724        0.72
+#        FAQ#what-is-a-tpa                 2.10    0.417        2.52
+#      If you just add them, BM25's gaps (0 vs 4.19) swamp the embeddings' gaps (0.748
+#      vs 0.696 is only 0.05). Checked: the raw sum's top 3 is EXACTLY BM25's top 3,
+#      so the embeddings might as well not be there.
+#
+#    STEP 1, MIN-MAX SCALING: for each list separately, ask "where does this section
+#      sit between the WORST and the BEST score for this question?"
+#        new score = (score - lowest) / (highest - lowest)
+#      Best section -> 1, worst -> 0, halfway -> 0.5. Like turning marks from two exams
+#      with different maximums into "how far from the bottom to the top of the class".
+#        BM25:       lowest 0, highest 4.19
+#          basic services   (4.19 - 0) / (4.19 - 0) = 1.00   (the best)
+#          what is a TPA    (2.10 - 0) / (4.19 - 0) = 0.50   (halfway)
+#          annual maximum   (0    - 0) / (4.19 - 0) = 0.00   (the worst: no shared word)
+#        Embeddings: lowest 0.417, highest 0.748
+#          annual maximum   (0.748 - 0.417) / (0.748 - 0.417) = 1.00   (the best)
+#          major services   (0.724 - 0.417) / 0.331           = 0.93
+#          basic services   (0.696 - 0.417) / 0.331           = 0.84
+#          what is a TPA    (0.417 - 0.417) / 0.331           = 0.00   (the worst)
+#      Now a 0.05 gap in embeddings and a big gap in BM25 are on the same 0-to-1 ruler.
+#      "For this question" matters: the lowest and highest are different for every
+#      question, so they're recomputed every time (in _min_max below).
+#
+#    STEP 2, WEIGHTED AVERAGE:   fused = alpha x embeddings + (1 - alpha) x BM25
+#      alpha = 0.8: embeddings get 80% of the say, BM25 20%.
+#                                          BM25 0-1   emb 0-1   0.8 x emb + 0.2 x BM25   rank
+#        DENTAL-PPO#basic-services (right) 1.00       0.84      0.67 + 0.20 = 0.87         1
+#        DENTAL-PPO#annual-maximum-...     0.00       1.00      0.80 + 0.00 = 0.80         2
+#        DENTAL-PPO#major-services         0.00       0.93      0.74 + 0.00 = 0.74         3
+#        FAQ#what-is-a-tpa                 0.50       0.00      0.00 + 0.10 = 0.10        42
+#      Basic services is only 5th for embeddings, but close (0.84 vs 1.00), so BM25's
+#      20% lifts it to 1st. The TPA FAQ shares a word with the question ("employers
+#      that pay") but is about something else, so it stays near the bottom. The top 3
+#      are all dental sections, unlike with the raw sum.
+#
+# MEASURED on the 35-question eval set (scripts/eval_policy_search.py):
+#                                 recall@1  recall@3   MRR   recall@3 own words  misses
+#   BM25 alone                      0.54      0.69    0.61        0.45            11
+#   Embeddings alone                0.86      0.94    0.89        0.90             2
+#   Hybrid, RRF                     0.80      0.91    0.85        0.85             3
+#   Hybrid, score fusion (0.8)      0.86      0.97    0.90        0.95             1   <- used
+# RRF, the "standard" answer, made things WORSE than embeddings alone.
+#
+# RRF TIES, and an honest correction: RRF's 0.80 recall@1 includes 2 LUCKY wins.
+# Swapped ranks give exactly the same score: BM25 1st + embeddings 3rd = 1/61 + 1/63,
+# and BM25 3rd + embeddings 1st = 1/63 + 1/61. Real case: "can I do a video call with
+# a doctor?"
+#   GOLD-PPO#telehealth (right)   BM25 3rd, embeddings 1st   0.032266
+#   VISION-PLUS#eye-exams         BM25 1st, embeddings 3rd   0.032266   <- a tie
+# sorted() keeps the original order for ties, which is file order, and GOLD-PPO happens
+# to come before VISION-PLUS. Same story for the psychiatrist question. A first
+# prototype that broke ties differently (np.argsort) scored 0.74. A metric that moves
+# with tie-breaking is measuring luck: one more reason not to trust RRF here.
+#
+# WHY RRF LOST HERE, on a real question: "how often can I get new glasses?"
+# Its BM25 words are ['new', 'glasses'], and the document says "eyeglasses", so BM25
+# can't match "glasses" (exact words only).
+#                                     BM25           embeddings     RRF     score fusion
+#   VISION-PLUS#eyeglasses (right)    no match       1st (0.769)    0.0164  0.80   <- 1st
+#   FAQ#how-do-i-request-a-new-id-card  1st ("new")  4th (0.639)    0.0320  0.73
+# RRF puts the ID card 1st, and the eyeglasses section falls out of the top 3. Two reasons:
+#   - In RRF, a section ranked by BOTH searches beats one ranked by only ONE, almost
+#     whatever the ranks. One search alone gives at most 1/61 = 0.0164. Two searches
+#     give at least 2/(60+46) = 0.0189, even for a section ranked LAST in both
+#     (Asha has 46 sections). So any section BM25 matched, even on one common word
+#     like "new", beats embeddings' 1st choice when BM25 didn't match that choice.
+#   - Ranks throw away HOW SURE a search was. Embeddings scored the two sections
+#     0.769 and 0.639, a big gap. As ranks (1st and 4th), that's 0.0164 vs 0.0156.
+# RRF counts both searches as equally good voters. Ours aren't: on members' own words,
+# BM25 has the right section in its top 3 for 45% of questions, embeddings for 90%.
+# (Giving BM25's vote a quarter of the weight helped, 0.80 / 0.97 / 0.87, but still
+# lost to score fusion on recall@1.)
+#
+# WHY SCORE FUSION WORKS HERE: embeddings lead (80% of the score), and BM25 breaks
+# close calls (20%). In the tooth question (worked out step by step above), the
+# embeddings gap was small (0.84 vs 1.00), so BM25 decided: 0.87 vs 0.80. In the
+# glasses question, the embeddings gap was big, so BM25's 20% couldn't overturn it
+# (0.80 vs 0.73), and the right section stays 1st.
+#
+# SDET: compared with embeddings alone, exactly 2 questions changed rank:
+#   better: the tooth question, 5th -> 1st.
+#   worse:  "I'm diabetic, is there anything that can help me?" (Ben), 1st -> 2nd.
+#     BM25 can't match "diabetic" with "diabetes" (no stemming, like wheelchair(s)),
+#     but it matches "help" in Health coaching ("Coaches help with goals such as...
+#     diabetes"). Still in the top 3, so the LLM will still see it in step 5.
+# And "I feel really down and want to talk to someone" is still missed (4th -> 5th).
+#
+# CHOOSING alpha WITHOUT FOOLING OURSELVES: alpha was picked on the same 35 questions
+# it's measured on, which is TUNING ON THE DEVELOPMENT SET. So we looked at every value:
+#   alpha       0.5   0.6   0.7   0.75  0.8   0.85  0.9   0.95  1.0 (= embeddings alone)
+#   recall@1    0.74  0.77  0.83  0.86  0.86  0.89  0.86  0.86  0.86
+#   recall@3    0.89  0.91  0.97  0.97  0.97  0.97  0.97  0.97  0.94
+# From 0.75 to 0.95, EVERY value is at least as good as embeddings alone on all three
+# metrics: a PLATEAU. We take a value inside it, 0.8, not the peak, 0.85: the peak is
+# one extra question (3 points), which our caveats call noise. A plateau means the
+# choice doesn't hinge on one or two lucky questions.
+#
+# HONEST VERDICT: one more question in the top 3 (0.94 -> 0.97), same recall@1. That's
+# within the noise of 35 questions. We still use hybrid because (1) no alpha on the
+# plateau does worse than embeddings, (2) it fixes the kind of miss we saw BEFORE
+# measuring (an exact word, "tooth"), and our set has few exact-term questions while
+# real ones are common (drug names, "Tier 3", "CPAP"), and (3) keyword + vector is
+# how production RAG systems search. Whether it really helps is a job for held-out
+# questions in M10, including exact-term ones written before seeing any results.
+#
+# WEAKNESSES to remember:
+#   - Min-max gives BM25's best section 1.0 even when it matched only one common
+#     word ("new"). The 0.8 weight is what keeps that from taking over.
+#   - The stray 's' / 'm' tokens (KNOWN ISSUE at STOPWORDS) now feed BM25's 20%.
+#   - Like embeddings, hybrid ALWAYS returns k sections, even for "xyz qqq". The
+#     "nothing relevant found" check is still step 5's job.
+#
+# FOR INTERVIEWS: "Hybrid search = keyword search + vector search, merged by a fusion
+# step. RRF is the safe default when you can't measure: no scales, nothing to tune.
+# With an eval set, I found RRF made our results worse (recall@3 0.94 -> 0.91)
+# because our keyword search was much weaker, so I used weighted score fusion and
+# let embeddings lead (0.97). I chose the weight from a plateau, not the peak, and
+# reported the gain as within noise."
+
+# TYPING: a fusion rule takes the two score arrays (one score per section, in the
+# same order as the chunks) and returns one fused score per section.
+Fusion = Callable[[np.ndarray, np.ndarray], np.ndarray]
+
+HYBRID_ALPHA = 0.8  # weight of embeddings in weighted_score_fusion (see the table above)
+RRF_CONSTANT = 60   # the "60" in 1 / (60 + rank)
+
+
+def reciprocal_rank_fusion(bm25: np.ndarray, embeddings: np.ndarray) -> np.ndarray:
+    """Measured, not used: each search gives each section it ranked 1 / (60 + rank)."""
+    fused = np.zeros(len(bm25))
+    # NUMPY: np.argsort(-scores) = the positions, from highest score to lowest.
+    #   scores [0.2, 0.9, 0.5] -> argsort(-scores) = [1, 2, 0]   (the minus sign: highest first)
+    bm25_order = [i for i in np.argsort(-bm25) if bm25[i] > 0]  # only sections sharing a word
+    embedding_order = np.argsort(-embeddings)                    # every section
+    for order in (bm25_order, embedding_order):
+        for rank, i in enumerate(order, start=1):
+            fused[i] += 1 / (RRF_CONSTANT + rank)
+    return fused
+
+
+def _min_max(scores: np.ndarray) -> np.ndarray:
+    """Rescale to 0..1 for THIS question: best section -> 1, worst -> 0.
+
+    Tooth question, embeddings: lowest 0.417, highest 0.748, so Basic services'
+    0.696 becomes (0.696 - 0.417) / (0.748 - 0.417) = 0.84.
+    """
+    lowest, highest = scores.min(), scores.max()
+    if highest == lowest:
+        # All scores equal: BM25 for "Can I see a therapist?" is all zeros. Every
+        # section gets 0 (no division by zero), so embeddings alone decide.
+        return np.zeros(len(scores))
+    return (scores - lowest) / (highest - lowest)
+
+
+def weighted_score_fusion(bm25: np.ndarray, embeddings: np.ndarray,
+                          alpha: float = HYBRID_ALPHA) -> np.ndarray:
+    """alpha x embeddings + (1 - alpha) x BM25, both rescaled to 0..1 first."""
+    return alpha * _min_max(embeddings) + (1 - alpha) * _min_max(bm25)
+
+
+def hybrid_search(member_id: str, query: str, k: int = 3,
+                  fuse: Fusion = weighted_score_fusion) -> list[SearchHit]:
+    """The k best sections by keywords AND meaning combined, best first.
+
+    This is the search step 5 will give the agent.
+    PYTHON: fuse is a FUNCTION passed as an argument, like evaluate(search=...) in
+    the eval script. The eval passes reciprocal_rank_fusion to measure RRF on the
+    same questions.
+    """
+    # SECURITY: the same documents_for_member() as the other two searches, so the
+    # same plan isolation. Both score arrays below cover exactly these sections.
+    doc_ids = documents_for_member(member_id)
+    index = _index(doc_ids)
+    bm25 = index.bm25.get_scores(tokenize(query))             # BM25 gets the stopword-free words
+    embeddings = _vectors(doc_ids) @ embed_query(query)       # the model gets the full question
+    fused = fuse(bm25, embeddings)
+    ranked = sorted(zip(index.chunks, fused), key=lambda pair: pair[1], reverse=True)
     return [SearchHit(chunk, float(score)) for chunk, score in ranked[:k]]

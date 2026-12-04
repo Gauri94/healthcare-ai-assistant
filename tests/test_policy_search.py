@@ -5,16 +5,20 @@ CONTRACT (chunking, document isolation, empty results), not search QUALITY.
 Quality is measured over many questions by scripts/eval_policy_search.py.
 """
 
+import numpy as np
 import pytest
 
 from app.policy_search import (
-    POLICY_DIR, documents_for_member, load_chunks, search_policy, semantic_search, tokenize,
+    POLICY_DIR, documents_for_member, hybrid_search, load_chunks, reciprocal_rank_fusion,
+    search_policy, semantic_search, tokenize, weighted_score_fusion,
 )
 
 ASHA, BEN = "M123", "M456"
 
-# Both search methods must keep the same security properties.
-BOTH_SEARCHES = pytest.mark.parametrize("search", [search_policy, semantic_search], ids=["bm25", "embeddings"])
+# Every search method must keep the same security properties.
+ALL_SEARCHES = pytest.mark.parametrize(
+    "search", [search_policy, semantic_search, hybrid_search], ids=["bm25", "embeddings", "hybrid"],
+)
 
 SECTIONS_PER_DOCUMENT = {
     "GOLD-PPO": 15, "SILVER-HMO": 15, "DENTAL-PPO": 8, "VISION-PLUS": 6, "FAQ": 11, "PROGRAMS": 6,
@@ -57,13 +61,13 @@ FORBIDDEN = {ASHA: {"SILVER-HMO"}, BEN: {"GOLD-PPO", "VISION-PLUS"}}
     "out-of-network care", "eye exam and glasses", "dental cleanings",
 ])
 @pytest.mark.parametrize("member", [ASHA, BEN])
-@BOTH_SEARCHES
+@ALL_SEARCHES
 def test_search_never_returns_another_plans_documents(search, member, question):
     hits = search(member, question, k=10)
     assert not any(hit.chunk.doc_id in FORBIDDEN[member] for hit in hits)
 
 
-@BOTH_SEARCHES
+@ALL_SEARCHES
 def test_member_without_vision_plan_gets_no_vision_sections(search):
     # Embeddings make this test stronger: they ALWAYS return k results, and "eyeglasses"
     # is close in meaning to the vision sections, so any leak would show up here.
@@ -140,5 +144,57 @@ def test_semantic_search_always_returns_k_results_even_for_nonsense():
 
 def test_semantic_search_results_are_best_first():
     hits = semantic_search(BEN, "Is IVF covered?", k=5)
+    assert hits[0].chunk.chunk_id == "SILVER-HMO#fertility-and-assisted-reproductive-technology"
+    assert hits == sorted(hits, key=lambda h: h.score, reverse=True)
+
+
+# --- Hybrid search (M8 step 4) -----------------------------------------------
+
+def test_score_fusion_worked_by_hand():
+    # 3 sections. Each side is rescaled to 0..1 first (min-max):
+    #   BM25        [4, 2, 0]        -> [1, 0.5, 0]
+    #   embeddings  [0.7, 0.5, 0.6]  -> [1, 0, 0.5]
+    # 0.8 x embeddings + 0.2 x BM25  =  [0.8 + 0.2, 0 + 0.1, 0.4 + 0]  =  [1.0, 0.1, 0.4]
+    fused = weighted_score_fusion(np.array([4.0, 2.0, 0.0]), np.array([0.7, 0.5, 0.6]), alpha=0.8)
+    assert np.allclose(fused, [1.0, 0.1, 0.4])
+
+
+def test_score_fusion_when_bm25_matches_nothing_follows_embeddings():
+    # "Can I see a therapist?" gives BM25 scores of all 0. Min-max would divide by
+    # 0 (highest - lowest); instead the BM25 part is 0 everywhere, no NaN, and
+    # embeddings alone decide the order.
+    fused = weighted_score_fusion(np.zeros(3), np.array([0.5, 0.7, 0.6]))
+    assert not np.isnan(fused).any()
+    assert list(np.argsort(-fused)) == [1, 2, 0]
+
+
+def test_rrf_puts_a_section_in_both_lists_above_embeddings_first_choice():
+    # Why RRF lost on our eval (the glasses question, in miniature). Section 0 is
+    # embeddings' 1st choice but shares no word with the question; section 1 is
+    # 2nd by meaning, and BM25 matched it.
+    #   section 0: embeddings rank 1 only           1/61         = 0.0164
+    #   section 1: BM25 rank 1 + embeddings rank 2  1/61 + 1/62  = 0.0325   <- wins
+    fused = reciprocal_rank_fusion(np.array([0.0, 1.0]), np.array([0.9, 0.8]))
+    assert np.allclose(fused, [1 / 61, 1 / 61 + 1 / 62])
+
+
+def test_hybrid_finds_the_tooth_question_that_embeddings_missed():
+    # The reason for step 4: embeddings rank "Basic services" 5th; BM25 finds it
+    # through the exact word "tooth" ("simple tooth extractions").
+    question = "my tooth needs to be pulled, how much will I pay?"
+    assert "DENTAL-PPO#basic-services" not in [h.chunk.chunk_id for h in semantic_search(ASHA, question)]
+    assert hybrid_search(ASHA, question)[0].chunk.chunk_id == "DENTAL-PPO#basic-services"
+
+
+def test_hybrid_keeps_what_embeddings_found_with_no_shared_words():
+    # BM25 contributes nothing here (all zeros), so embeddings carry the answer.
+    top3 = [hit.chunk.chunk_id for hit in hybrid_search(ASHA, "Can I see a therapist?")]
+    assert "GOLD-PPO#behavioral-health-services" in top3
+
+
+def test_hybrid_always_returns_k_results_best_first():
+    # Like embeddings, hybrid never says "nothing found" (the step 5 abstention to-do).
+    assert len(hybrid_search(ASHA, "xyz qqq", k=3)) == 3
+    hits = hybrid_search(BEN, "Is IVF covered?", k=5)
     assert hits[0].chunk.chunk_id == "SILVER-HMO#fertility-and-assisted-reproductive-technology"
     assert hits == sorted(hits, key=lambda h: h.score, reverse=True)

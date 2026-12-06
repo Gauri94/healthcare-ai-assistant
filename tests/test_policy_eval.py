@@ -11,7 +11,9 @@ So we test both, the same way we'd test any other code.
 import pandas as pd
 import pytest
 
+from app import data
 from app.policy_search import POLICY_DIR, PolicyChunk, SearchHit, documents_for_member, load_chunks
+from scripts.eval_abstention import load_unanswerable
 from scripts.eval_policy_search import first_right_rank, load_eval_set, scores
 
 ALL_CHUNK_IDS = {c.chunk_id for path in POLICY_DIR.glob("*.md") for c in load_chunks(path)}
@@ -40,6 +42,34 @@ def test_no_duplicate_questions_and_only_known_styles():
     df = load_eval_set()
     assert not df.duplicated(["member_id", "question"]).any()
     assert set(df["style"]) == {"same_words", "own_words"}
+
+
+# --- The unanswerable questions (M8 step 5b) -----------------------------------
+
+def test_unanswerable_questions_are_well_formed():
+    df = load_unanswerable()
+    assert not df.duplicated(["member_id", "question"]).any()
+    assert set(df["kind"]) == {"off_topic", "not_in_documents", "not_in_your_plan"}
+    assert set(df["member_id"]) <= set(data.MEMBERS)
+
+
+def test_no_question_is_labeled_both_answerable_and_unanswerable_for_the_same_member():
+    # The same words CAN be in both sets for DIFFERENT members: "Is LASIK covered?" is
+    # answerable for Asha (VISION-PLUS) and not for Ben. For the same member, it would
+    # be a contradiction.
+    answerable = load_eval_set()
+    labeled = set(zip(answerable["member_id"], answerable["question"].str.lower()))
+    df = load_unanswerable()
+    clashes = [(m, q) for m, q in zip(df["member_id"], df["question"]) if (m, q.lower()) in labeled]
+    assert clashes == []
+
+
+def test_not_in_your_plan_questions_are_asked_by_members_without_that_plan():
+    # All 3 are vision questions asked by Ben. If Ben ever gets a vision plan, these
+    # labels become wrong, and this test says so instead of the eval quietly lying.
+    df = load_unanswerable()
+    for member in df.loc[df["kind"] == "not_in_your_plan", "member_id"]:
+        assert "VISION-PLUS" not in documents_for_member(member)
 
 
 def _hit(chunk_id: str) -> SearchHit:

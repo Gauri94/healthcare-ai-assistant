@@ -417,7 +417,8 @@ def search_policy(member_id: str, query: str, k: int = 3) -> list[SearchHit]:
 # KNOWN LIMIT, important for step 5: embeddings ALWAYS return k results. BM25 returns
 # [] for "xyz qqq" (no shared words); embeddings return 3 sections scoring 0.49, about
 # as high as a real but weak match. Deciding "nothing relevant was found" needs a
-# separate check, which step 5 adds.
+# separate check: hybrid_search does it (step 5b, MIN_SIMILARITY). semantic_search
+# stays as it is, as the measuring baseline.
 #
 # Measured on this laptop: loading the model and embedding all chunks for both
 # members takes about 0.7 s (once per process); each search after that, about 2 ms.
@@ -603,8 +604,8 @@ def semantic_search(member_id: str, query: str, k: int = 3) -> list[SearchHit]:
 #     word ("new"). The 0.8 weight is what keeps that from taking over.
 #   - (Fixed in step 5a: stray 's' / 'm' tokens from "what's" / "I'm" used to feed
 #     BM25's 20%. See CONTRACTION_ENDING.)
-#   - Like embeddings, hybrid ALWAYS returns k sections, even for "xyz qqq". The
-#     "nothing relevant found" check is still step 5's job.
+#   - On its own, fusion ALWAYS returns k sections, even for "xyz qqq". Step 5b adds
+#     the "nothing relevant found" check (see MIN_SIMILARITY below).
 #
 # FOR INTERVIEWS: "Hybrid search = keyword search + vector search, merged by a fusion
 # step. RRF is the safe default when you can't measure: no scales, nothing to tune.
@@ -654,14 +655,107 @@ def weighted_score_fusion(bm25: np.ndarray, embeddings: np.ndarray,
     return alpha * _min_max(embeddings) + (1 - alpha) * _min_max(bm25)
 
 
+# =============================================================================
+# Abstention: saying "nothing relevant found" (M8 step 5b)
+# =============================================================================
+# CONCEPT (ABSTENTION): a search that ALWAYS returns 3 sections hands the LLM 3
+# sections even for "What's the weather in Paris tomorrow?" (it got Urgent care), and
+# an LLM that is given text tends to use it. In a health plan assistant, a confident
+# answer from the wrong section ("yes, that's covered") is worse than "I couldn't find
+# that in your plan documents; please call member services." Returning [] when nothing
+# is relevant lets step 5c say exactly that.
+#
+# THE DATA: data/policy_unanswerable.csv, 16 questions our documents CAN'T answer,
+# labeled by reading the documents (grep), BEFORE running any search on them:
+#   off_topic          6  "What's the weather in Paris tomorrow?", "How do I bake sourdough bread?"
+#   not_in_documents   7  health plan questions no document answers: "Is acupuncture covered?"
+#   not_in_your_plan   3  Ben (no vision plan): "How often can I get new glasses?"
+# Checking first mattered: "hearing aids", "ambulance" and "travel abroad" looked
+# unanswerable but ARE in the documents (GOLD-PPO covers hearing aids up to $1,500
+# every three years), so they were left out.
+#
+# WHICH SCORE CAN TELL? Measured on these 16 + the 35 answerable questions:
+#                          top embedding similarity   top fused score   top BM25 score
+#   answerable (35)        0.555 to 0.949             0.80 to 1.00      0 to 11.95
+#   off_topic (6)          0.389 to 0.452             0.80 always       0 always
+#   not_in_documents (7)   0.552 to 0.686             0.80 to 1.00      0.79 to 6.19
+#   not_in_your_plan (3)   0.639 to 0.672             0.80 to 1.00      0 to 3.31
+#   - The FUSED score can't: min-max (see _min_max) always gives the best section 1.0
+#     on the embeddings side, so the top fused score is 0.80 or more for EVERY question,
+#     the weather included. Min-max keeps the ORDER and throws away the LEVEL:
+#       ORDER = which section beats which, within one question.
+#       LEVEL = how high the best score is in itself, i.e. how good the best match is.
+#     Asha, best section:              raw similarity   after min-max   top fused score
+#       weather in Paris (off-topic)   0.407 (weak)     1.00            0.80
+#       "Is IVF covered?" (real)       0.827 (strong)   1.00            1.00
+#     Each question is scaled by its OWN range (weather 0.250 to 0.407, IVF 0.443 to
+#     0.827), so the best section always becomes 1.00, however weak it was. Like
+#     grading on a curve: the top student in each class gets 100%, whether the class
+#     scored around 40 or around 83. And 0.80 vs 1.00 isn't relevance either: it only
+#     says whether BM25 agreed (no shared word with the weather: 0.8 x 1 + 0.2 x 0).
+#   - BM25 can't: 0 for every off-topic question, but also 0 for "Can I see a
+#     therapist?", which IS answerable (it just shares no word with the section).
+#   - The raw TOP EMBEDDING SIMILARITY (the cosine before min-max) can, for off-topic
+#     questions: all 6 are below 0.46, all 35 answerable ones are above 0.55.
+#
+# THE THRESHOLD: return [] if the best section's similarity is below 0.50.
+#   0.50 is the middle of the gap (highest off-topic 0.452, lowest answerable 0.555),
+#   not one of its edges: the same "middle, not edge" rule as alpha.
+#   Measured with scripts/eval_abstention.py:
+#     threshold   off-topic caught   near-misses caught   answerable blocked   recall@3
+#       0.45          5 of 6              0 of 10              0 of 35            0.97
+#       0.50          6 of 6              0 of 10              0 of 35            0.97   <- used
+#       0.56          6 of 6              1 of 10              1 of 35            0.97
+#       0.60          6 of 6              1 of 10              3 of 35            0.91
+#       0.65          6 of 6              3 of 10              5 of 35            0.86
+#       0.70          6 of 6             10 of 10              9 of 35            0.74
+#   (At 0.56 the one blocked question is "I feel really down...", which hybrid misses
+#   anyway, so recall@3 doesn't move. Above that, every near-miss caught costs real
+#   answers: catching all 10 would block 9 real questions.)
+#
+# HONEST VERDICT: the threshold catches OFF-TOPIC questions and nothing else.
+# Near-misses (0.552 to 0.686) overlap with real questions in members' own words
+# (0.555 to 0.707): "Is acupuncture covered?" (0.654) scores HIGHER than "Can I see a
+# therapist?" (0.602). No threshold separates them; see the table.
+# The clearest case: "Is LASIK covered?" scores 0.846 for Asha (VISION-PLUS answers it)
+# and 0.672 for Ben, who has no vision plan; his closest section is SILVER-HMO
+# Exclusions, which doesn't mention LASIK. Above the threshold, so Ben gets results.
+# WHY: the embedding model squeezes a question into one vector. "Is acupuncture
+# covered?" lands near every "is X covered?" section: the model knows it's a health
+# coverage question, but it can't check whether a section MENTIONS acupuncture. That
+# needs reading the question and the section TOGETHER:
+#   - the LLM in step 5c, told "answer only from these sections; if they don't answer
+#     the question, say so" (and graded by the M10 evals);
+#   - a cross-encoder reranker (step 6, optional), which scores each question+section
+#     pair. Whether it separates near-misses has to be measured, not assumed.
+# TWO LAYERS, like the emergency detector in M6 (rules = hard block, classifier = soft
+# flag): this cheap threshold removes the obvious cases; the LLM handles the gray zone.
+#
+# KNOWN LIMIT: very short messages score unpredictably: "hello" 0.465, "ok" 0.508,
+# "thanks!" 0.531, "asdf" 0.559 (above the lowest answerable question). A one-word text
+# carries little meaning to embed. In 5c the agent decides whether to search at all,
+# and "thanks!" shouldn't trigger a search.
+#
+# FOR INTERVIEWS: "Our retriever always returned results, so I built a small set of
+# unanswerable questions and compared signals. The fused score was useless for this,
+# because min-max normalisation erases the absolute level, so I thresholded the raw
+# top cosine in the middle of the gap. It caught every off-topic question without
+# losing any answerable one. Near-miss questions overlapped with real ones, so those
+# are left to the LLM's grounding instruction and, if needed, a reranker."
+MIN_SIMILARITY = 0.50
+
+
 def hybrid_search(member_id: str, query: str, k: int = 3,
-                  fuse: Fusion = weighted_score_fusion) -> list[SearchHit]:
+                  fuse: Fusion = weighted_score_fusion,
+                  min_similarity: float = MIN_SIMILARITY) -> list[SearchHit]:
     """The k best sections by keywords AND meaning combined, best first.
 
-    This is the search step 5 will give the agent.
+    Returns [] when even the best section isn't similar enough (step 5b): nothing
+    relevant was found, so the agent should say so instead of answering.
+    This is the search step 5c will give the agent.
     PYTHON: fuse is a FUNCTION passed as an argument, like evaluate(search=...) in
     the eval script. The eval passes reciprocal_rank_fusion to measure RRF on the
-    same questions.
+    same questions, and a range of min_similarity values to measure abstention.
     """
     # SECURITY: the same documents_for_member() as the other two searches, so the
     # same plan isolation. Both score arrays below cover exactly these sections.
@@ -669,6 +763,12 @@ def hybrid_search(member_id: str, query: str, k: int = 3,
     index = _index(doc_ids)
     bm25 = index.bm25.get_scores(tokenize(query))             # BM25 gets the stopword-free words
     embeddings = _vectors(doc_ids) @ embed_query(query)       # the model gets the full question
+
+    # ABSTENTION: check the RAW similarity, before fusion rescales it (see above).
+    # "What's the weather in Paris tomorrow?": best section 0.407 < 0.50 -> [].
+    if embeddings.max() < min_similarity:
+        return []
+
     fused = fuse(bm25, embeddings)
     ranked = sorted(zip(index.chunks, fused), key=lambda pair: pair[1], reverse=True)
     return [SearchHit(chunk, float(score)) for chunk, score in ranked[:k]]

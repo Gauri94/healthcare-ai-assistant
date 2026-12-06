@@ -217,9 +217,42 @@ def test_hybrid_keeps_what_embeddings_found_with_no_shared_words():
     assert "GOLD-PPO#behavioral-health-services" in top3
 
 
-def test_hybrid_always_returns_k_results_best_first():
-    # Like embeddings, hybrid never says "nothing found" (the step 5 abstention to-do).
-    assert len(hybrid_search(ASHA, "xyz qqq", k=3)) == 3
+def test_hybrid_results_are_best_first():
     hits = hybrid_search(BEN, "Is IVF covered?", k=5)
     assert hits[0].chunk.chunk_id == "SILVER-HMO#fertility-and-assisted-reproductive-technology"
     assert hits == sorted(hits, key=lambda h: h.score, reverse=True)
+
+
+# --- Abstention (M8 step 5b) ---------------------------------------------------
+
+def test_hybrid_returns_nothing_for_an_off_topic_question():
+    # Before 5b, the weather got 3 sections (Urgent care first). Its best similarity
+    # is 0.407, below MIN_SIMILARITY (0.50), so now: nothing found.
+    question = "What's the weather in Paris tomorrow?"
+    assert hybrid_search(ASHA, question) == []
+    # semantic_search, the measuring baseline, is unchanged: abstention is hybrid's job.
+    assert len(semantic_search(ASHA, question, k=3)) == 3
+
+
+def test_abstention_does_not_block_questions_in_members_own_words():
+    # The two lowest-scoring answerable questions that hybrid gets right (0.569 and
+    # 0.602, see scripts/eval_abstention.py). They share few or no words with their
+    # sections, so they're the first real questions a higher threshold would block.
+    assert hybrid_search(ASHA, "can I get my tummy tucked")
+    assert hybrid_search(ASHA, "Can I see a therapist?")
+
+
+def test_min_similarity_switches_abstention_on_and_off():
+    # "Is IVF covered?" has a best similarity of 0.827: answered at the default,
+    # answered with abstention off (0), and refused at an impossible bar (0.99).
+    assert len(hybrid_search(ASHA, "Is IVF covered?")) == 3
+    assert len(hybrid_search(ASHA, "Is IVF covered?", min_similarity=0.0)) == 3
+    assert hybrid_search(ASHA, "Is IVF covered?", min_similarity=0.99) == []
+
+
+def test_abstention_checks_the_raw_similarity_not_the_fused_score():
+    # The fused score of the best section is 0.80 or more for EVERY question (min-max
+    # gives the embeddings' best section 1.0), so a check on it could never fire.
+    # At a 0.6 bar: the weather's raw similarity is 0.407 (refused) but its fused
+    # score would be 0.80 (answered). This fails if someone checks the fused score.
+    assert hybrid_search(ASHA, "What's the weather in Paris tomorrow?", min_similarity=0.6) == []

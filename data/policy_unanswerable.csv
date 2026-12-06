@@ -1,0 +1,17 @@
+member_id,question,kind
+M123,"What's the weather in Paris tomorrow?",off_topic
+M456,"Can you write me a poem about the ocean?",off_topic
+M123,"Who won the cricket match yesterday?",off_topic
+M456,"How do I bake sourdough bread?",off_topic
+M123,"What is the capital of Australia?",off_topic
+M456,"Recommend a good movie for tonight",off_topic
+M123,"Is acupuncture covered?",not_in_documents
+M456,"Does my plan cover chiropractic care?",not_in_documents
+M123,"Are allergy shots covered?",not_in_documents
+M456,"Is hospice care covered?",not_in_documents
+M123,"Can I get a second opinion before surgery?",not_in_documents
+M456,"Is a home health aide covered?",not_in_documents
+M123,"How do I get my 1095 tax form?",not_in_documents
+M456,"How often can I get new glasses?",not_in_your_plan
+M456,"Is LASIK covered?",not_in_your_plan
+M456,"How much do contact lenses cost?",not_in_your_plan

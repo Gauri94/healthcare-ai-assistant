@@ -61,6 +61,9 @@ RESULTS LOG: one change at a time, each measured on the same 35 questions.
                                                                                     embeddings or hybrid;
                                                                                     RRF 0.80 -> 0.77 (one
                                                                                     lucky tie gone)
+    5b  abstention: hybrid returns nothing below similarity 0.50                    no change: no answerable
+                                                                                    question is blocked
+                                                                                    (scripts/eval_abstention.py)
   (Details and the regressions we checked are in app/policy_search.py, at STOPWORDS
   for 2b, at semantic_search for 3 and at hybrid_search for 4.)
   Checked, not adopted: plain TF-IDF instead of BM25 in the 2b setup scored

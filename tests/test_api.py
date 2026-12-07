@@ -5,11 +5,13 @@ network, so these tests are fast. Using it in a `with` block also runs the app's
 lifespan (startup and shutdown), like a real server would.
 """
 
+import logging
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from tests.conftest import ASHA, BEN, text_reply
+from tests.conftest import ASHA, BEN, text_reply, tool_reply
 
 
 @pytest.fixture
@@ -85,5 +87,29 @@ def test_chat_response_shape(client, fake_llm):
     assert data["reply"] == "Hello! How can I help?"
     assert data["mode"] == "llm"
     assert data["tool_calls"] == []
+    assert data["citations"] == []
     assert data["cost_usd"] > 0
     assert data["request_id"]
+
+
+def test_chat_returns_verified_citations_and_logs_only_a_count_of_removed_ones(client, fake_llm, caplog):
+    fake_llm.script = [
+        tool_reply(("search_plan_documents", {"query": "Is IVF covered?"})),
+        text_reply("IVF is covered at 30% coinsurance [GOLD-PPO#fertility-and-assisted-reproductive-technology]. "
+                   "Acupuncture is too [GOLD-PPO#acupuncture]."),
+    ]
+    # PYTEST: caplog captures log records during the test; at_level sets the minimum level.
+    with caplog.at_level(logging.WARNING, logger="app.main"):
+        data = client.post("/chat", headers=ASHA, json={"message": "Is IVF covered?"}).json()
+
+    assert data["reply"] == ("IVF is covered at 30% coinsurance "
+                             "[GOLD-PPO#fertility-and-assisted-reproductive-technology]. Acupuncture is too.")
+    # Structured sources a UI can show under the answer, with the readable title.
+    assert data["citations"] == [{
+        "source_id": "GOLD-PPO#fertility-and-assisted-reproductive-technology",
+        "document": "GOLD-PPO",
+        "section": "Fertility and assisted reproductive technology",
+    }]
+    assert f"unverified citations removed: count=1 request_id={data['request_id']}" in caplog.text
+    # PRIVACY: the invented ID (model-written text) stays out of the logs.
+    assert "acupuncture" not in caplog.text.lower()

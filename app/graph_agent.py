@@ -37,9 +37,10 @@ from langgraph.graph import END, START, StateGraph
 from openai.types.chat import ChatCompletionMessageFunctionToolCall
 
 from app.budget import tracker
+from app.citations import sources_sent, verify_citations
 from app.config import get_settings
 from app.llm_agent import SYSTEM_PROMPT, AgentResult, _client, _fallback, execute_tool_calls
-from app.schemas import ToolCall
+from app.schemas import Citation, ToolCall
 from app.tool_specs import TOOL_SPECS
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,8 @@ class AgentState(TypedDict):
     turn_cost: float            # LLM cost of this turn
     fallback_reason: str | None  # set if we must fall back to the rule-based planner
     reply: str                  # the final answer text for this turn
+    citations: list[dict]       # M8 5d: verified sources for this turn's reply (as dicts, like turn_tool_calls)
+    unverified_citations: list[str]  # M8 5d: IDs removed from this turn's reply
 
 
 # =============================================================================
@@ -97,12 +100,16 @@ async def call_model(state: AgentState) -> dict:
     if not tracker.can_spend():
         return {"fallback_reason": "daily LLM budget reached"}
 
+    # The slice of history this call sends. Kept in a variable because step 5d checks
+    # the reply's citations against EXACTLY these messages: what the model could see.
+    # Earlier turns' search results inside this window count; trimmed-out ones don't.
+    history = _recent_history(state["messages"])
     try:
         response = await _client().chat.completions.create(
             model=s.llm_model,
             # The system prompt is added at call time and NOT stored in the state,
             # so updating the prompt also applies to old conversations.
-            messages=[{"role": "system", "content": SYSTEM_PROMPT}, *_recent_history(state["messages"])],  # type: ignore[list-item]
+            messages=[{"role": "system", "content": SYSTEM_PROMPT}, *history],  # type: ignore[list-item]
             tools=TOOL_SPECS,  # type: ignore[arg-type]
             tool_choice="auto",
             temperature=0,
@@ -115,16 +122,26 @@ async def call_model(state: AgentState) -> dict:
     if response.usage:
         cost = tracker.record(response.usage.prompt_tokens, response.usage.completion_tokens)
     msg = response.choices[0].message
+    message = msg.model_dump(exclude_none=True)
 
     # CONCEPT: return ONLY what changed. "messages" has the operator.add reducer, so
     # this one message is APPENDED to the history. The other keys are REPLACED.
     update: dict = {
-        "messages": [msg.model_dump(exclude_none=True)],
+        "messages": [message],
         "steps": state["steps"] + 1,
         "turn_cost": state["turn_cost"] + cost,
     }
     if not msg.tool_calls:
-        update["reply"] = (msg.content or "").strip() or "Sorry, I couldn't come up with an answer."
+        reply = (msg.content or "").strip() or "Sorry, I couldn't come up with an answer."
+        # M8 step 5d: check the citations against the sections in `history`.
+        check = verify_citations(reply, sources_sent(history))
+        # The CLEANED reply also goes into memory (`message` is the same dict that's in
+        # update["messages"]). So the history holds what the member saw, and on the next
+        # turn the model never re-reads, and copies, a citation we removed.
+        message["content"] = check.reply
+        update["reply"] = check.reply
+        update["citations"] = [citation.model_dump() for citation in check.citations]
+        update["unverified_citations"] = check.unverified
     return update
 
 
@@ -232,6 +249,8 @@ async def answer(member_id: str, message: str, conversation_id: str | None = Non
         "turn_cost": 0.0,
         "fallback_reason": None,
         "reply": "",
+        "citations": [],
+        "unverified_citations": [],
     }
     # CONCEPT: ainvoke runs the graph from START until it reaches END, then returns
     # the final state. (astream would yield each step as it happens: useful for M4.)
@@ -250,6 +269,8 @@ async def answer(member_id: str, message: str, conversation_id: str | None = Non
             tool_calls=[ToolCall(**tc) for tc in final["turn_tool_calls"]],
             llm_calls=final["steps"],
             cost_usd=final["turn_cost"],
+            citations=[Citation(**c) for c in final["citations"]],
+            unverified_citations=final["unverified_citations"],
         )
     result.conversation_id = conversation_id
     return result

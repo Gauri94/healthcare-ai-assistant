@@ -53,9 +53,27 @@ class ToolCall(BaseModel):
     error: str | None = None
 
 
+class Citation(BaseModel):
+    """One plan-document section the reply cites, checked in code against what the
+    search returned (M8 step 5d, app/citations.py). A UI can list these under the
+    answer: "Sources: Prescription drugs (SILVER-HMO)"."""
+
+    source_id: str  # "SILVER-HMO#prescription-drugs": matches a [marker] in the reply
+    document: str   # "SILVER-HMO"
+    section: str    # "Prescription drugs": the section title, readable by a member
+
+
 class ChatResponse(BaseModel):
     reply: str
     tool_calls: list[ToolCall]
+    # M8 step 5d: the sections the reply cites, each VERIFIED (it was in a search
+    # result sent to the model). Unverified [markers] are removed from `reply`, so
+    # every [source_id] left in the reply is in this list. Empty for answers that
+    # don't use the plan documents (and in fallback and emergency modes).
+    # PYDANTIC: `= []` is safe here: Pydantic copies a mutable default for each new
+    # object. A dataclass would share one list between all objects, which is why
+    # AgentResult needs field(default_factory=list) instead.
+    citations: list[Citation] = []
     # "llm" = answered by the LLM agent; "fallback" = rule-based planner (no key,
     # budget reached, or provider error). fallback_reason says which.
     # "emergency" = a safety RULE fired and returned a fixed reply (M6).

@@ -30,8 +30,9 @@ from openai.types.chat import ChatCompletionMessageFunctionToolCall
 
 from app import agent as rule_agent
 from app.budget import tracker
+from app.citations import sources_sent, verify_citations
 from app.config import get_settings
-from app.schemas import ToolCall
+from app.schemas import Citation, ToolCall
 from app.tool_specs import TOOL_SPECS, parse_tool_call, run_llm_tool_call
 from app.tools import ToolError, run_tool
 
@@ -70,7 +71,10 @@ logger = logging.getLogger(__name__)
 #     same run, the tooth answer slipped in general knowledge). M10's evals measure it.
 #   - CITATIONS: every fact from a document gets its source_id in [brackets], so the
 #     member (and support, and evals) can check where it came from. A prompt can't
-#     GUARANTEE correct citations; step 5d checks them in code.
+#     GUARANTEE correct citations, so app/citations.py checks them in code (step 5d).
+#     Note the format example below, [GOLD-PPO#prescription-drugs], is a REAL section
+#     of Asha's plan: a model copying it for Ben would cite a plan Ben doesn't have.
+#     The 5d check removes that citation (test_agent.py tests exactly this case).
 SYSTEM_PROMPT = """\
 You are a helpful assistant for members of a US health insurance plan.
 You help with: claim status, the member's deductible, and what their plan covers and \
@@ -113,6 +117,10 @@ class AgentResult:
     llm_calls: int = 0
     cost_usd: float = 0.0
     conversation_id: str | None = None  # set by the LangGraph engine (multi-turn memory)
+    # M8 step 5d (app/citations.py): verified sources for the API, and the IDs that
+    # were removed from the reply (main.py logs their COUNT; tests check the IDs).
+    citations: list[Citation] = field(default_factory=list)
+    unverified_citations: list[str] = field(default_factory=list)
 
 
 # PYTHON: @lru_cache on a no-argument function = the body runs ONCE, and every later
@@ -257,7 +265,15 @@ async def answer(member_id: str, message: str) -> AgentResult:
 
         # ---- 2a. Plain text answer: done ----
         if not msg.tool_calls:
-            result.reply = (msg.content or "").strip() or "Sorry, I couldn't come up with an answer."
+            reply = (msg.content or "").strip() or "Sorry, I couldn't come up with an answer."
+            # M8 step 5d: check the citations against the sections the model was SENT.
+            # `messages` is exactly the list that went to the LLM on this call (the
+            # reply isn't appended), and this engine has no memory, so these are the
+            # sections searched in this turn.
+            check = verify_citations(reply, sources_sent(messages))
+            result.reply = check.reply
+            result.citations = check.citations
+            result.unverified_citations = check.unverified
             return result
 
         # ---- 2b. The model asked for tools ----

@@ -106,6 +106,39 @@ async def test_off_topic_search_tells_the_model_nothing_was_found(engine, fake_l
 
 
 # =============================================================================
+# Citations checked in code (M8 step 5d)
+# =============================================================================
+
+async def test_citation_of_a_section_the_search_did_not_return_is_removed(engine, fake_llm):
+    # Ben's search returns SILVER-HMO#prescription-drugs. The model ALSO cites
+    # GOLD-PPO#prescription-drugs: a real section, but of Asha's plan, and the exact
+    # format example in the system prompt (a model copying the example would do this).
+    fake_llm.script = [
+        tool_reply(("search_plan_documents", {"query": "Are my prescriptions covered?"})),
+        text_reply("Yes. Generic drugs cost $15 [SILVER-HMO#prescription-drugs], "
+                   "and preferred brands cost $50 [GOLD-PPO#prescription-drugs]."),
+    ]
+    result = await ask(engine, "M456", "Are my prescriptions covered?")
+
+    assert result.reply == ("Yes. Generic drugs cost $15 [SILVER-HMO#prescription-drugs], "
+                            "and preferred brands cost $50.")
+    assert [(c.source_id, c.document, c.section) for c in result.citations] == [
+        ("SILVER-HMO#prescription-drugs", "SILVER-HMO", "Prescription drugs")]
+    assert result.unverified_citations == ["GOLD-PPO#prescription-drugs"]
+
+
+async def test_citation_without_a_search_is_removed_even_if_the_section_is_real(engine, fake_llm):
+    # The section exists in Asha's own plan and the fact is even right, but no search
+    # ran, so the model never saw that text: PROVENANCE fails ("retrieved", not "exists").
+    fake_llm.script = [text_reply("IVF is covered [GOLD-PPO#fertility-and-assisted-reproductive-technology].")]
+    result = await ask(engine, "M123", "Is IVF covered?")
+
+    assert result.reply == "IVF is covered."
+    assert result.citations == []
+    assert result.unverified_citations == ["GOLD-PPO#fertility-and-assisted-reproductive-technology"]
+
+
+# =============================================================================
 # Agent behaviour
 # =============================================================================
 

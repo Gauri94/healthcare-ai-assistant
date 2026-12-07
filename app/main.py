@@ -184,12 +184,22 @@ async def chat(body: ChatRequest, member_id: CurrentMember) -> ChatResponse:
     # agent's reply without the note, which is fine: the note is for the member.)
     reply = f"{SAFETY_NOTE}\n\n{result.reply}" if classification.flagged else result.reply
 
+    # M8 step 5d: citations the check removed (app/citations.py). Worth watching: a
+    # rise after a model or prompt change means the model cites worse. Alerting would
+    # watch this log line.
+    # PRIVACY: the COUNT and request_id only. An invented ID is text the model wrote
+    # from the conversation, and even a real one names the topic ("...#fertility-...").
+    if result.unverified_citations:
+        logger.warning("unverified citations removed: count=%d request_id=%s",
+                       len(result.unverified_citations), request_id)
+
     # NOTE: returning tool_calls (including raw results) is great for debugging and
     # evals. In production you might hide results from the client and keep them
     # only in server-side traces.
     return ChatResponse(
         reply=reply,
         tool_calls=result.tool_calls,
+        citations=result.citations,
         mode=result.mode,
         possible_emergency=classification.flagged,
         fallback_reason=result.fallback_reason,

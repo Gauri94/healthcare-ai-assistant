@@ -25,8 +25,8 @@ what this script shows, one question per behaviour:
     Asha  "thanks!"                               no tool at all
 
 Read the replies like a reviewer: is every fact backed by a section that was
-returned? Is every [source_id] one of the sources listed above the reply? (Step 5d
-will check the second one in code.)
+returned? Is every [source_id] one of the sources listed above the reply? (Since
+step 5d, code checks the second one: see the "cited" and "REMOVED" lines.)
 
 FIRST RUN (2026-12-07, anthropic/claude-haiku-5.5 via OpenRouter, $0.0038 for all 8),
 every claim checked by hand against the section text:
@@ -99,6 +99,11 @@ async def main() -> None:
                 else:
                     print("        returned: nothing found")
         print(f"    reply: {result.reply}")
+        # M8 step 5d: what the citation check kept and removed.
+        if result.citations:
+            print("    cited (verified): " + ", ".join(c.source_id for c in result.citations))
+        if result.unverified_citations:
+            print("    REMOVED (unverified): " + ", ".join(result.unverified_citations))
     print(f"\nTotal LLM cost: ${total_cost:.4f}")
     await llm_agent.close_client()
 

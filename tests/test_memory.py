@@ -1,7 +1,65 @@
 """LangGraph multi-turn memory: history is remembered per conversation and per member."""
 
+from functools import partial
+
+from app import graph_agent
 from app.graph_agent import _recent_history, answer
-from tests.conftest import text_reply
+from tests.conftest import text_reply, tool_reply
+
+IVF = "GOLD-PPO#fertility-and-assisted-reproductive-technology"
+
+
+# =============================================================================
+# M8 step 5d: which sources a LATER turn may cite (rule C: what the model was sent)
+# =============================================================================
+
+async def test_follow_up_may_cite_a_section_from_an_earlier_turn_still_in_the_history(fake_llm):
+    fake_llm.script = [
+        tool_reply(("search_plan_documents", {"query": "Is IVF covered?"})),
+        text_reply(f"Yes, IVF is covered at 30% coinsurance [{IVF}]."),
+        text_reply(f"Up to three IVF cycles per lifetime [{IVF}]."),  # turn 2: no new search
+    ]
+    first = await answer("M123", "Is IVF covered?")
+    second = await answer("M123", "How many cycles?", first.conversation_id)
+
+    assert second.tool_calls == []  # it answered from turn 1's result, still in its history
+    assert second.reply == f"Up to three IVF cycles per lifetime [{IVF}]."
+    assert [c.source_id for c in second.citations] == [IVF]
+
+
+async def test_citation_of_a_section_trimmed_out_of_the_history_is_removed(fake_llm, monkeypatch):
+    # A 4-message window instead of 20, so 2 turns are enough to trim turn 1 out
+    # (with 20, it takes 10 turns). Turn 2 is then sent only [its own question].
+    monkeypatch.setattr(graph_agent, "_recent_history", partial(_recent_history, max_messages=4))
+    fake_llm.script = [
+        tool_reply(("search_plan_documents", {"query": "Is IVF covered?"})),
+        text_reply(f"Yes, IVF is covered at 30% coinsurance [{IVF}]."),
+        text_reply(f"Up to three IVF cycles per lifetime [{IVF}]."),
+    ]
+    first = await answer("M123", "Is IVF covered?")
+    second = await answer("M123", "How many cycles?", first.conversation_id)
+
+    assert [c.source_id for c in first.citations] == [IVF]  # turn 1: the window still had it
+    # The check agrees with what the model saw: the section text wasn't sent in turn 2...
+    assert "up to three IVF cycles" not in str(fake_llm.requests[2])
+    # ...so the citation can't be backed by it, and is removed.
+    assert second.reply == "Up to three IVF cycles per lifetime."
+    assert second.citations == [] and second.unverified_citations == [IVF]
+
+
+async def test_memory_keeps_the_cleaned_reply_so_a_removed_citation_is_not_repeated(fake_llm):
+    fake_llm.script = [text_reply("Acupuncture is covered [GOLD-PPO#acupuncture]."), text_reply("ok")]
+    first = await answer("M123", "Is acupuncture covered?")
+    await answer("M123", "thanks", first.conversation_id)
+
+    turn_2_request = fake_llm.requests[1]
+    assert {"role": "assistant", "content": "Acupuncture is covered."} in turn_2_request
+    assert "GOLD-PPO#acupuncture" not in str(turn_2_request)
+
+
+# =============================================================================
+# History basics
+# =============================================================================
 
 
 async def test_second_turn_includes_the_first_turn(fake_llm):

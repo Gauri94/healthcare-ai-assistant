@@ -13,8 +13,11 @@ import asyncio
 
 import pytest
 
-from app.tool_specs import parse_tool_call
-from app.tools import ToolError, check_coverage, get_claim_status, get_deductible, run_tool
+from app.tool_specs import TOOL_SPECS, parse_tool_call
+from app.tools import (
+    MAX_QUERY_CHARS, ToolError, check_coverage, get_claim_status, get_deductible, run_tool,
+    search_plan_documents,
+)
 
 
 # ---- Tools: facts and arithmetic ----
@@ -62,6 +65,45 @@ async def test_other_members_claim_and_missing_claim_give_identical_errors():
     assert someone_elses.value.status_code == nonexistent.value.status_code == 404
 
 
+# ---- search_plan_documents (M8 step 5c) ----
+
+async def test_search_returns_the_members_own_sections_with_source_ids():
+    result = await search_plan_documents("M456", "Is IVF covered?")  # Ben, SILVER-HMO
+    assert result["found"] is True
+    first = result["sections"][0]
+    assert first["source_id"] == "SILVER-HMO#fertility-and-assisted-reproductive-technology"
+    assert "is not covered under this plan" in first["text"]  # the full text, as written
+    # Exactly what the LLM needs, and NO score (it would mean nothing to the model).
+    assert all(set(sec) == {"source_id", "document", "section", "text"} for sec in result["sections"])
+
+
+async def test_search_for_something_off_topic_reports_nothing_found():
+    # 5b's abstention, seen from the tool: an explicit "found": False, not a guess.
+    result = await search_plan_documents("M123", "What's the weather in Paris tomorrow?")
+    assert result["found"] is False
+    assert result["sections"] == []
+
+
+@pytest.mark.parametrize("query", ["   ", "x" * (MAX_QUERY_CHARS + 1)])
+async def test_search_refuses_an_empty_or_huge_query(query):
+    # The query is written by the LLM: untrusted input, checked in code.
+    with pytest.raises(ToolError) as exc_info:
+        await search_plan_documents("M123", query)
+    assert exc_info.value.status_code == 400
+
+
+async def test_search_for_an_unknown_member_is_a_tool_error():
+    with pytest.raises(ToolError, match="Member not found"):
+        await search_plan_documents("M999", "Is IVF covered?")
+
+
+def test_no_tool_schema_lets_the_llm_choose_a_member():
+    # SECURITY: the rule from tool_specs.py, checked for EVERY tool, including ones
+    # added later (like search_plan_documents in 5c).
+    for spec in TOOL_SPECS:
+        assert "member_id" not in spec["function"]["parameters"]["properties"], spec["function"]["name"]
+
+
 # ---- run_tool: timeouts ----
 
 async def test_run_tool_times_out_with_friendly_error():
@@ -103,6 +145,9 @@ def test_smuggled_member_id_argument_is_dropped():
     # SECURITY: even if the model adds member_id, it never reaches the tool.
     args = parse_tool_call("get_claim_status", '{"claim_id": "C-1001", "member_id": "M456"}')
     assert args == {"claim_id": "C-1001"}
+    # Same for the document search: the model can't pick whose plan is searched.
+    args = parse_tool_call("search_plan_documents", '{"query": "Is IVF covered?", "member_id": "M123"}')
+    assert args == {"query": "Is IVF covered?"}
 
 
 def test_missing_required_argument_is_refused():

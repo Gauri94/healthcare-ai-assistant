@@ -43,16 +43,55 @@ logger = logging.getLogger(__name__)
 # Prompt rules are a soft layer: helpful, but a model can still break them, so
 # every rule that really matters is ALSO enforced in code (auth in tools,
 # argument validation, spend caps; emergency detection in M6, PII in M9).
+#
+# M8 step 5c: the prompt now also ROUTES between tools, and GROUNDS answers in the
+# plan documents:
+#   - ROUTING: before 5c, "Is IVF covered?" made the model ask for a CPT code, the only
+#     way it could check coverage. Now a question without a code goes to
+#     search_plan_documents; check_coverage is for a code the member gave.
+#   - GROUNDING: "use ONLY the sections it returns" + "say so if they don't answer
+#     it". This is the SECOND layer for near-miss questions that 5b's threshold
+#     can't catch. Real run (scripts/try_policy_agent.py), "Is acupuncture covered?":
+#       LAYER 1, the search (code): best similarity 0.654, above 0.50, so 3 sections
+#         go to the model: DENTAL-PPO Exclusions ("teeth whitening ... is not
+#         covered"), DENTAL-PPO Preventive care ("two cleanings ... covered at 100%")
+#         and GOLD-PPO Out-of-network care ("covered at 40%"). They LOOK close to
+#         the embedding model because they're all about what is or isn't covered,
+#         but none says "acupuncture". The embedding model can't notice that: it
+#         compares one vector per text, made separately, and "is acupuncture
+#         mentioned?" is lost in the squeeze.
+#       LAYER 2, the LLM: it READS the question and the 3 sections together, word by
+#         word, sees that none mentions acupuncture, and follows this rule:
+#         "I couldn't find anything about acupuncture in your plan documents ...
+#          Please call member services at the number on your ID card."
+#     Like a library: the catalogue (layer 1) hands you the 3 books whose cards look
+#     closest to your question; you open them (layer 2) and see none is about it.
+#     A SOFT layer: the model obeyed here, but a prompt can't guarantee it (in the
+#     same run, the tooth answer slipped in general knowledge). M10's evals measure it.
+#   - CITATIONS: every fact from a document gets its source_id in [brackets], so the
+#     member (and support, and evals) can check where it came from. A prompt can't
+#     GUARANTEE correct citations; step 5d checks them in code.
 SYSTEM_PROMPT = """\
 You are a helpful assistant for members of a US health insurance plan.
-You help with: claim status, whether a procedure is covered, and deductibles.
+You help with: claim status, the member's deductible, and what their plan covers and \
+how it works (benefits, costs, rules, programs).
 
 Rules:
-- Use the tools for every fact about the member's claims, coverage or deductible. \
-Never guess or invent numbers, dates, statuses or coverage.
+- Use the tools for every fact. Never guess or invent numbers, dates, statuses or \
+coverage, and never answer plan questions from general knowledge: every plan is different.
+- Which tool:
+  - The member's own claims or deductible: get_claim_status, get_deductible.
+  - A procedure with a CPT code the member gave or confirmed: check_coverage.
+  - Any other question about what the plan covers, what it costs or how it works \
+("Is IVF covered?", "How do I add my newborn?"): search_plan_documents. Don't ask for a \
+CPT code just to answer a general question.
+- Answering from search_plan_documents:
+  - Use ONLY the sections it returns. After each fact, cite its source_id in square \
+brackets, e.g. [GOLD-PPO#prescription-drugs].
+  - If it finds nothing, or the sections don't answer the question, say you couldn't \
+find that in their plan documents and suggest calling member services (the number is \
+on their ID card). Don't fill the gap from general knowledge.
 - If a tool returns an error, explain it simply and suggest what the member can do.
-- Only check coverage with a CPT code the member gave or confirmed. If they name a \
-procedure without a code, ask for the code (it's on their provider's estimate or bill).
 - You do not give medical advice. For symptoms or treatment questions, suggest the \
 24/7 nurse line. If someone may be in danger, tell them to call 911 (or 988 for a \
 mental health crisis) right away.

@@ -15,7 +15,10 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.tools import ToolError, check_coverage, get_claim_status, get_deductible
+from app.tools import (
+    MAX_QUERY_CHARS, ToolError, check_coverage, get_claim_status, get_deductible,
+    search_plan_documents,
+)
 
 # OpenAI-style tool format (used by OpenRouter and most providers).
 # SECURITY: NONE of these schemas has a member_id parameter. The LLM cannot even
@@ -67,6 +70,32 @@ TOOL_SPECS: list[dict[str, Any]] = [
             },
         },
     },
+    # M8 step 5c. The description does the ROUTING: it says when to use this tool
+    # instead of check_coverage (no CPT code) or the member's own numbers (claims,
+    # deductible). Same rule as the system prompt: descriptions are prompts.
+    {
+        "type": "function",
+        "function": {
+            "name": "search_plan_documents",
+            "description": "Search the logged-in member's own plan documents (their medical plan, "
+                           "their dental and vision plans if they have them, the member FAQ and "
+                           "wellness programs) for what the plan covers, what it costs and how "
+                           "things work. Returns up to 3 sections, each with a source_id to cite, "
+                           "or found=false when nothing relevant exists. Use it for plan questions "
+                           "without a CPT code, e.g. 'Is IVF covered?' or 'How do I add my newborn?'. "
+                           "Not for the member's own claims or deductible amounts.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "maxLength": MAX_QUERY_CHARS,
+                              "description": "The member's question in their own words, made "
+                                             "self-contained: replace 'it' or 'that' with what they "
+                                             "mean, e.g. 'Is IVF covered?'."},
+                },
+                "required": ["query"],
+            },
+        },
+    },
 ]
 
 # PYTHON: Callable[..., Awaitable[dict]] = "any function that, when called, returns
@@ -77,6 +106,7 @@ _TOOL_FUNCTIONS: dict[str, Callable[..., Awaitable[dict]]] = {
     "get_deductible": get_deductible,
     "get_claim_status": get_claim_status,
     "check_coverage": check_coverage,
+    "search_plan_documents": search_plan_documents,
 }
 
 

@@ -8,9 +8,11 @@ Quality is measured over many questions by scripts/eval_policy_search.py.
 import numpy as np
 import pytest
 
+from app import data
 from app.policy_search import (
-    POLICY_DIR, documents_for_member, hybrid_search, load_chunks, reciprocal_rank_fusion,
-    search_policy, semantic_search, tokenize, weighted_score_fusion,
+    POLICY_DIR, _index, _vectors, documents_for_member, hybrid_search, load_chunks,
+    reciprocal_rank_fusion, search_policy, semantic_search, tokenize, warm_up,
+    weighted_score_fusion,
 )
 
 ASHA, BEN = "M123", "M456"
@@ -256,3 +258,17 @@ def test_abstention_checks_the_raw_similarity_not_the_fused_score():
     # At a 0.6 bar: the weather's raw similarity is 0.407 (refused) but its fused
     # score would be 0.80 (answered). This fails if someone checks the fused score.
     assert hybrid_search(ASHA, "What's the weather in Paris tomorrow?", min_similarity=0.6) == []
+
+
+# --- Warm-up at server start (M8 step 5c) -------------------------------------
+
+def test_warm_up_builds_one_index_per_members_set_of_documents():
+    # Start cold, as a fresh server process would.
+    _vectors.cache_clear()
+    _index.cache_clear()
+    warm_up()
+    # PYTHON: lru_cache's cache_info().currsize = how many results are stored.
+    # 2 members with different documents -> 2 sets of vectors and 2 BM25 indexes.
+    expected = len({documents_for_member(m) for m in data.MEMBERS})
+    assert _vectors.cache_info().currsize == expected == 2
+    assert _index.cache_info().currsize == expected

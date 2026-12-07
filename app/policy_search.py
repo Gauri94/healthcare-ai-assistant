@@ -772,3 +772,32 @@ def hybrid_search(member_id: str, query: str, k: int = 3,
     fused = fuse(bm25, embeddings)
     ranked = sorted(zip(index.chunks, fused), key=lambda pair: pair[1], reverse=True)
     return [SearchHit(chunk, float(score)) for chunk, score in ranked[:k]]
+
+
+def warm_up() -> None:
+    """Load the embedding model and build every member's indexes, before the first request.
+
+    CONCEPT (COLD START): the first search in a fresh process loads the model and
+    embeds that member's sections. Measured on this laptop: about 0.4 s for Asha's
+    first search and 0.26 s for Ben's, then about 2 ms per search once warm.
+    Where Asha's cold 0.4 s goes:
+      1. load the embedding model (64 MB file -> memory)      80 ms   once per process
+      2. read her 5 documents, build the BM25 index            1 ms   once per set of documents
+      3. embed all 46 of her sections (46 model runs)        341 ms   once per set of documents
+      4. the search itself (1 model run, on the question)      2 ms   every question
+    COLD = 1 + 2 + 3 + 4. WARM = 4 only: steps 1-3 are cached (lru_cache on _model,
+    _index and _vectors). Like a kitchen at opening time: the oven and the chopping
+    come before the first order; after that, each order only needs cooking. The
+    agent runs each tool with a 2 s timeout, so a cold first search is slow but OK
+    today; on a busy server, it might not be. Paying it at startup instead means:
+      - no member waits for it (the same reason main.py loads the classifier early),
+      - FAIL FAST: if the model can't load (say, the first run has no internet to
+        download it), the server refuses to start, instead of failing on a member's
+        question.
+    Here that means one index per member's set of documents: 2 sets for 2 members.
+    (A real system with thousands of members would share one index for all of them
+    and filter by document at query time; see the note above _index.)
+    """
+    for member_id in data.MEMBERS:
+        # _vectors builds the BM25 index (_index) too, and both stay cached.
+        _vectors(documents_for_member(member_id))

@@ -99,7 +99,7 @@ Known limitations:
 | M3 | LLM agent | Tool calling via OpenRouter, parallel tool execution, retries, spend cap, no-LLM fallback; LangGraph version with multi-turn memory | Done |
 | M5 | Test suite | Async tests, fake LLM, security, guardrail and concurrency tests | Done |
 | M6 | Emergency detector | Rules + classifier, threshold tuned for a recall target, fixed safety reply | Done: two-level safety layer, recall 43% → 98% (cross-validated) |
-| M8 | Policy RAG | Hybrid search (BM25 + embeddings), reranker, citations, abstention | In progress: on 35 labeled questions, recall@3 went 0.57 (BM25) → 0.69 (stopwords removed) → 0.94 (embeddings) → 0.97 (hybrid, weighted score fusion; RRF measured lower at 0.91); members' own words 0.25 → 0.95. Abstention: off-topic questions get no results (6 of 6 caught, 0 of 35 real questions blocked); near-miss questions are left to the LLM |
+| M8 | Policy RAG | Hybrid search (BM25 + embeddings), reranker, citations, abstention | In progress: on 35 labeled questions, recall@3 went 0.57 (BM25) → 0.69 (stopwords removed) → 0.94 (embeddings) → 0.97 (hybrid, weighted score fusion; RRF measured lower at 0.91); members' own words 0.25 → 0.95. Abstention: off-topic questions get no results (6 of 6 caught, 0 of 35 real questions blocked); near-miss questions are left to the LLM. Search is now an agent tool (`search_plan_documents`): the prompt grounds answers in the returned sections and asks for [source_id] citations |
 | M10 | Evals and CI gate | Golden set (about 50 cases to start), LLM-judge rubric, GitHub Actions blocks regressions | |
 | M11 | Deploy | Docker, hosted demo, rate limiting | |
 

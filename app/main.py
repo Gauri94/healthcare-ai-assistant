@@ -17,7 +17,7 @@ from typing import Annotated
 from fastapi import FastAPI, Path, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from app import graph_agent, llm_agent
+from app import graph_agent, llm_agent, policy_search
 from app.auth import CurrentMember
 from app.config import get_settings
 from app.safety import SAFETY_NOTE, check_emergency, classify_emergency, load_classifier
@@ -43,6 +43,9 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     #     silently running without part of the safety layer.
     #   - the first member doesn't wait for the file to load.
     load_classifier()
+    # M8 step 5c: load the embedding model and build the document search indexes
+    # now, for the same two reasons (see policy_search.warm_up).
+    policy_search.warm_up()
     yield                              # the server runs while we're paused here
     await llm_agent.close_client()     # shutdown: close LLM connections cleanly
 

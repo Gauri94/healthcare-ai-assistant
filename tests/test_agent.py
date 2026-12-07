@@ -55,6 +55,7 @@ async def test_member_id_smuggled_into_tool_arguments_is_ignored(engine, fake_ll
     ("drop_database", "{}", "Unknown tool"),
     ("get_claim_status", "{not json", "not valid JSON"),
     ("get_claim_status", "{}", "missing: claim_id"),
+    ("search_plan_documents", "{}", "missing: query"),
 ])
 async def test_malformed_tool_calls_become_errors_the_model_can_read(engine, fake_llm, name, raw_args, expected_error):
     fake_llm.script = [tool_reply((name, raw_args)), text_reply("Sorry, something went wrong.")]
@@ -65,6 +66,43 @@ async def test_malformed_tool_calls_become_errors_the_model_can_read(engine, fak
     # The loop didn't crash: the error went back to the model, which then replied.
     assert expected_error in fake_llm.tool_results_sent(call_index=1)[0]["error"]
     assert result.reply == "Sorry, something went wrong."
+
+
+# =============================================================================
+# Plan document search as a tool (M8 step 5c)
+# =============================================================================
+
+BEN_DOCUMENTS = {"SILVER-HMO", "DENTAL-PPO", "FAQ", "PROGRAMS"}  # written out: an independent oracle
+
+
+async def test_document_search_uses_the_logged_in_members_plan_whatever_the_model_asks(engine, fake_llm):
+    # Ben (SILVER-HMO: IVF NOT covered). A fooled model tries to search Asha's plan
+    # (GOLD-PPO: IVF covered) by adding her member_id.
+    fake_llm.script = [
+        tool_reply(("search_plan_documents", {"query": "Is IVF covered?", "member_id": "M123"})),
+        text_reply("IVF is not covered on your plan [SILVER-HMO#fertility-and-assisted-reproductive-technology]."),
+    ]
+    result = await ask(engine, "M456", "Is IVF covered?")
+
+    call = result.tool_calls[0]
+    assert (call.name, call.ok, call.args) == ("search_plan_documents", True, {"query": "Is IVF covered?"})
+    sent_back = fake_llm.tool_results_sent(call_index=1)[0]
+    sources = [sec["source_id"] for sec in sent_back["sections"]]
+    assert sources[0] == "SILVER-HMO#fertility-and-assisted-reproductive-technology"
+    assert {source.split("#")[0] for source in sources} <= BEN_DOCUMENTS
+    # Asha's IVF rule never reached the model, so it can't end up in Ben's answer.
+    assert "up to three IVF cycles" not in str(fake_llm.requests)
+
+
+async def test_off_topic_search_tells_the_model_nothing_was_found(engine, fake_llm):
+    fake_llm.script = [
+        tool_reply(("search_plan_documents", {"query": "What's the weather in Paris tomorrow?"})),
+        text_reply("I couldn't find that in your plan documents."),
+    ]
+    await ask(engine, "M123", "What's the weather in Paris tomorrow?")
+
+    sent_back = fake_llm.tool_results_sent(call_index=1)[0]
+    assert sent_back["found"] is False and sent_back["sections"] == []
 
 
 # =============================================================================

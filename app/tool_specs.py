@@ -81,7 +81,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
                            "their dental and vision plans if they have them, the member FAQ and "
                            "wellness programs) for what the plan covers, what it costs and how "
                            "things work. Returns up to 3 sections, each with a source_id to cite, "
-                           "or found=false when nothing relevant exists. Use it for plan questions "
+                           "or found=false when nothing relevant exists, plus searched_documents: "
+                           "the titles of the member's documents that were searched. Use it for plan questions "
                            "without a CPT code, e.g. 'Is IVF covered?' or 'How do I add my newborn?'. "
                            "Not for the member's own claims or deductible amounts.",
             "parameters": {

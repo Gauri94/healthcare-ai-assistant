@@ -82,6 +82,24 @@ async def test_search_for_something_off_topic_reports_nothing_found():
     result = await search_plan_documents("M123", "What's the weather in Paris tomorrow?")
     assert result["found"] is False
     assert result["sections"] == []
+    # 5e: even when nothing is found, the model learns WHAT was searched.
+    assert result["searched_documents"] == ASHA_DOCUMENTS
+
+
+# Written out by hand (the documents' "# " headings): an independent oracle.
+ASHA_DOCUMENTS = ["GOLD-PPO Evidence of Coverage", "DENTAL-PPO Dental Benefits Summary",
+                  "VISION-PLUS Vision Benefits Summary", "Member FAQ", "Benefit Programs"]
+BEN_DOCUMENTS = ["SILVER-HMO Evidence of Coverage", "DENTAL-PPO Dental Benefits Summary",
+                 "Member FAQ", "Benefit Programs"]  # no vision plan
+
+
+async def test_search_lists_the_members_own_documents_by_title():
+    # M8 5e, the 5c real-run gap: Ben asked about glasses and the model couldn't tell
+    # that he has no vision plan. Now the list shows it.
+    ben = await search_plan_documents("M456", "How often can I get new glasses?")
+    asha = await search_plan_documents("M123", "How often can I get new glasses?")
+    assert ben["searched_documents"] == BEN_DOCUMENTS
+    assert asha["searched_documents"] == ASHA_DOCUMENTS
 
 
 @pytest.mark.parametrize("query", ["   ", "x" * (MAX_QUERY_CHARS + 1)])

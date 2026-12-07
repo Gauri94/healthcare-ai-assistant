@@ -15,7 +15,7 @@ from collections.abc import Coroutine  # type of an un-awaited coroutine (used b
 from typing import Any
 
 from app import data  # works because app/__init__.py makes "app" a package
-from app.policy_search import hybrid_search
+from app.policy_search import document_title, documents_for_member, hybrid_search
 
 
 # CONCEPT: a CUSTOM EXCEPTION. Subclassing Exception gives us our own error type,
@@ -148,6 +148,27 @@ async def check_coverage(member_id: str, cpt_code: str) -> dict:
 #     checks: a citation must be a source_id this search actually returned.
 #   - NO scores: a cosine like 0.62 means nothing to the model (see 5b: even
 #     nonsense scores 0.4-0.5), and it might read it as "62% sure". Data minimization.
+#
+# CONCEPT (M8 step 5e, "searched_documents": absence of evidence): a search can only
+# report what it FOUND. "Nothing about glasses" has two different causes:
+#   (a) the member has no vision plan (a fact about their coverage), or
+#   (b) their plans exist but don't mention it (a gap in the documents).
+# The sections alone can't tell the model which. The 5c real run showed the cost:
+# Ben asked "How often can I get new glasses?" and the reply ended with "...any
+# vision benefit that applies to your plan". Ben has NO vision plan, but the model
+# couldn't know. So every result (found or not) now lists the documents searched,
+# by title. For Ben:
+#   "searched_documents": ["SILVER-HMO Evidence of Coverage",
+#                          "DENTAL-PPO Dental Benefits Summary",
+#                          "Member FAQ", "Benefit Programs"]
+# No "Vision Benefits Summary" in the list: that's (a). Titles, not IDs, because
+# they say what KIND of plan each one is (real plan IDs are often codes like
+# "H1234-005"). Cost: about 25 more tokens per search.
+# Honest wording (the prompt asks for it): "I don't see a vision plan among your
+# plan documents", NOT "you have no vision coverage". We only know what's on file;
+# the member could be covered elsewhere (a spouse's employer, say).
+# SECURITY: the list comes from documents_for_member(), the same function that
+# picks which documents the search covers, so it can't name another member's plan.
 #   - Off-topic ("What's the weather in Paris tomorrow?"): hybrid_search returns []
 #     (5b), and the model gets {"found": false, "sections": [], "message": ...},
 #     which the prompt turns into "I couldn't find that in your plan documents".
@@ -179,11 +200,13 @@ async def search_plan_documents(member_id: str, query: str) -> dict:
     # NOTE: run_tool's 2 s timeout stops WAITING for the thread, but can't stop the
     # thread itself (Python can't kill threads). Fine for 2 ms of work.
     hits = await asyncio.to_thread(hybrid_search, member_id, query)
+    # 5e: which documents were searched, by title (cached at startup by warm_up).
+    searched = [document_title(doc_id) for doc_id in documents_for_member(member_id)]
 
     if not hits:
-        return {"found": False, "sections": [],
+        return {"found": False, "searched_documents": searched, "sections": [],
                 "message": "Nothing relevant was found in this member's plan documents."}
-    return {"found": True, "sections": [
+    return {"found": True, "searched_documents": searched, "sections": [
         {"source_id": hit.chunk.chunk_id, "document": hit.chunk.doc_id,
          "section": hit.chunk.section, "text": hit.chunk.text}
         for hit in hits

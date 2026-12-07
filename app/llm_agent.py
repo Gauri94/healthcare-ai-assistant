@@ -75,6 +75,12 @@ logger = logging.getLogger(__name__)
 #     Note the format example below, [GOLD-PPO#prescription-drugs], is a REAL section
 #     of Asha's plan: a model copying it for Ben would cite a plan Ben doesn't have.
 #     The 5d check removes that citation (test_agent.py tests exactly this case).
+#   - SEARCHED DOCUMENTS (step 5e): the search result now says which documents were
+#     searched, so for Ben's glasses the model can say "I don't see a vision plan
+#     among your plan documents" (not "you have no vision coverage": we only know
+#     what's on file). Why it's needed: see the CONCEPT above search_plan_documents
+#     in app/tools.py. Still a SOFT layer: whether the model uses it well shows only
+#     in a real run (scripts/try_policy_agent.py).
 SYSTEM_PROMPT = """\
 You are a helpful assistant for members of a US health insurance plan.
 You help with: claim status, the member's deductible, and what their plan covers and \
@@ -95,6 +101,9 @@ brackets, e.g. [GOLD-PPO#prescription-drugs].
   - If it finds nothing, or the sections don't answer the question, say you couldn't \
 find that in their plan documents and suggest calling member services (the number is \
 on their ID card). Don't fill the gap from general knowledge.
+  - searched_documents lists the member's documents that were searched. If the question \
+is about a kind of plan that isn't listed (e.g. glasses, and there's no vision plan), say \
+you don't see that plan among their plan documents. Don't say they have no coverage.
 - If a tool returns an error, explain it simply and suggest what the member can do.
 - You do not give medical advice. For symptoms or treatment questions, suggest the \
 24/7 nurse line. If someone may be in danger, tell them to call 911 (or 988 for a \

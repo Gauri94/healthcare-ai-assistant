@@ -219,6 +219,21 @@ def documents_for_member(member_id: str) -> tuple[str, ...]:
     return tuple(p for p in plans if p) + SHARED_DOCUMENTS
 
 
+@lru_cache(maxsize=None)
+def document_title(doc_id: str) -> str:
+    """'VISION-PLUS' -> 'VISION-PLUS Vision Benefits Summary': the document's '# ' heading.
+
+    M8 step 5e: the search tool lists these titles as "searched_documents", so the
+    model knows WHICH kinds of plan were searched (see app/tools.py).
+    SECURITY: doc_id always comes from documents_for_member() (our member record),
+    never from the member or the LLM, so it can't steer this file read somewhere
+    else ("../../.env").
+    """
+    first_line = (POLICY_DIR / f"{doc_id}.md").read_text().split("\n", 1)[0]
+    # PYTHON: removeprefix / removesuffix (Python 3.9+) cut that text only if it's there.
+    return first_line.removeprefix("# ").removesuffix(" (synthetic, for demo only)")
+
+
 # =============================================================================
 # Keyword search with BM25
 # =============================================================================
@@ -801,3 +816,6 @@ def warm_up() -> None:
     for member_id in data.MEMBERS:
         # _vectors builds the BM25 index (_index) too, and both stay cached.
         _vectors(documents_for_member(member_id))
+        # 5e: read the titles now too, so a member's request never waits on a file read.
+        for doc_id in documents_for_member(member_id):
+            document_title(doc_id)

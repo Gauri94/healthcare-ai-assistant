@@ -29,9 +29,9 @@ async def test_deductible_remaining_is_computed_in_code():
 
 async def test_coverage_for_listed_procedure():
     result = await check_coverage("M123", "73721")
-    assert result["covered"] is True
-    assert result["prior_auth"] is True
-    assert result["coinsurance"] == 0.20
+    # The WHOLE dict (M12 step 1): no extra keys such as "copay": None, which the
+    # typed CoverageRule has but this rule doesn't use. The LLM sees exactly this.
+    assert result == {"cpt_code": "73721", "covered": True, "prior_auth": True, "coinsurance": 0.20}
 
 
 async def test_unlisted_procedure_is_not_covered_rather_than_an_error():

@@ -1,0 +1,5 @@
+[
+  {"plan_id": "GOLD-PPO", "cpt_code": "73721", "covered": true, "prior_auth": true, "coinsurance": 0.20},
+  {"plan_id": "GOLD-PPO", "cpt_code": "97110", "covered": true, "prior_auth": false, "copay": 30.0},
+  {"plan_id": "SILVER-HMO", "cpt_code": "73721", "covered": true, "prior_auth": true, "coinsurance": 0.30}
+]

@@ -71,9 +71,12 @@ async def get_deductible(member_id: str) -> dict:
     # CONCEPT: the arithmetic happens HERE in code, not in the LLM. LLMs are
     # unreliable at math and may invent numbers; tools return exact facts and the
     # LLM only puts them into words.
-    remaining = member["deductible_total"] - member["deductible_met"]
-    return {"deductible_total": member["deductible_total"],
-            "deductible_met": member["deductible_met"],
+    # M12 step 1: member is a typed, validated Member (app/data.py), so it's
+    # member.deductible_total, not member["deductible_total"]. A typo is now flagged
+    # by the editor, and the loader already guaranteed deductible_met <= deductible_total.
+    remaining = member.deductible_total - member.deductible_met
+    return {"deductible_total": member.deductible_total,
+            "deductible_met": member.deductible_met,
             "remaining": remaining}
 
 
@@ -88,16 +91,16 @@ async def get_claim_status(member_id: str, claim_id: str) -> dict:
     # SECURITY: we return the SAME message for "doesn't exist" and "belongs to
     # someone else". Different messages would let an attacker probe which claim IDs
     # exist (an "enumeration" leak).
-    if claim is None or claim["member_id"] != member_id:
+    if claim is None or claim.member_id != member_id:
         # PYTHON: f-string. Anything in {braces} is evaluated and inserted into the text.
         raise ToolError(f"No claim {claim_id} found on your account.")
 
-    # PYTHON: two features on one line:
-    #   1. DICT COMPREHENSION {k: v for k, v in claim.items() if k != "member_id"}
-    #      builds a copy of the claim WITHOUT the member_id field (data minimization:
-    #      don't hand the LLM more than it needs).
-    #   2. ** UNPACKING merges that copy into a new dict that starts with claim_id.
-    return {"claim_id": claim_id, **{k: v for k, v in claim.items() if k != "member_id"}}
+    # PYDANTIC: model_dump turns the Claim into a plain dict for the LLM;
+    # exclude={"member_id"} leaves out the owner's ID (data minimization: don't hand
+    # the LLM more than it needs). The result is the same dict as before M12:
+    #   {"claim_id": "C-1001", "service": "Physical therapy", "status": "paid",
+    #    "billed": 240.0, "member_owes": 40.0}
+    return claim.model_dump(exclude={"member_id"})
 
 
 async def check_coverage(member_id: str, cpt_code: str) -> dict:
@@ -108,12 +111,15 @@ async def check_coverage(member_id: str, cpt_code: str) -> dict:
 
     # Coverage depends on the member's PLAN, so we look up their plan_id first
     # and then use the (plan_id, cpt_code) tuple as the key.
-    rule = data.COVERAGE.get((member["plan_id"], cpt_code))
+    rule = data.COVERAGE.get((member.plan_id, cpt_code))
     if rule is None:
         # CONCEPT: "not covered" is a normal ANSWER, not an error, so we return it
         # instead of raising. Raise only when the tool genuinely couldn't do its job.
         return {"cpt_code": cpt_code, "covered": False, "note": "Not listed in your plan."}
-    return {"cpt_code": cpt_code, **rule}
+    # exclude_none drops the fields this rule doesn't use (a coinsurance rule has no
+    # copay), so the LLM gets the same dict as before M12:
+    #   {"cpt_code": "73721", "covered": True, "prior_auth": True, "coinsurance": 0.2}
+    return rule.model_dump(exclude={"plan_id"}, exclude_none=True)
 
 
 # =============================================================================

@@ -1,0 +1,108 @@
+"""Payer data files (M12 step 1): validated when loaded, failing fast with the file,
+record and field named.
+
+SDET: each broken-file test copies the REAL files to a temporary folder and breaks
+ONE thing, the way a person editing the file by hand might. The test checks that the
+loader refuses it AND that the message points at the problem.
+"""
+
+import json
+import shutil
+from collections.abc import Callable
+
+import pytest
+from pydantic import ValidationError
+
+from app import data
+from app.data import DATA_DIR, DataFileError, load_payer_data
+
+FILES = ("members.json", "claims.json", "coverage.json")
+
+
+def test_real_files_load_into_typed_records():
+    loaded = load_payer_data()
+    assert (len(loaded.members), len(loaded.claims), len(loaded.coverage)) == (2, 3, 3)
+    assert loaded.members["M123"].vision_plan_id == "VISION-PLUS"
+    assert loaded.members["M456"].vision_plan_id is None      # Ben: no vision plan
+    assert loaded.claims["C-1002"].member_owes is None        # pending: not decided yet
+    assert loaded.coverage[("GOLD-PPO", "97110")].copay == 30.0
+
+
+def test_records_are_read_only():
+    # frozen=True: a tool can't change member data by accident.
+    with pytest.raises(ValidationError, match="frozen"):
+        data.MEMBERS["M123"].deductible_met = 0.0  # type: ignore[misc]
+
+
+def _copy_and_break(tmp_path, file: str, change: Callable[[list[dict]], object]):
+    """Copy the real data files to tmp_path, then apply `change` to one file's records."""
+    for name in FILES:
+        shutil.copy(DATA_DIR / name, tmp_path / name)
+    records = json.loads((tmp_path / file).read_text())
+    change(records)
+    (tmp_path / file).write_text(json.dumps(records))
+    return tmp_path
+
+
+# PYTHON: each change is a lambda that EDITS the list of records in place.
+# dict.update / dict.pop / list.append all work inside a lambda (assignment doesn't).
+@pytest.mark.parametrize("file, change, expected", [
+    # A typo in an OPTIONAL field: without extra="forbid", Asha would silently lose
+    # her vision plan (vision_plan_id would default to None).
+    ("members.json", lambda r: r[0].update(vison_plan_id=r[0].pop("vision_plan_id")),
+     ["0.vison_plan_id", "Extra inputs are not permitted"]),
+    # A quoted number: rejected by strict=True.
+    ("members.json", lambda r: r[1].update(deductible_total="3500"),
+     ["1.deductible_total", "Input should be a valid number"]),
+    ("members.json", lambda r: r[0].update(deductible_met=2500.0),
+     ["deductible_met (2500.0) is more than deductible_total (2000.0)"]),
+    ("members.json", lambda r: r[0].update(member_id="123"),
+     ["0.member_id", "String should match pattern"]),
+    # Two records with one ID. (In a JSON object keyed by ID, the second would
+    # silently replace the first; see _index in app/data.py.)
+    ("members.json", lambda r: r.append({**r[0], "name": "Someone Else"}),
+     ["duplicate key 'M123'"]),
+    ("claims.json", lambda r: r[0].update(status="approved"),
+     ["0.status", "Input should be 'paid', 'pending' or 'denied'"]),
+    ("claims.json", lambda r: r[1].update(member_owes=100.0),  # C-1002 is pending
+     ["member_owes must be null exactly when status is 'pending'"]),
+    ("claims.json", lambda r: r[0].pop("member_owes"),
+     ["0.member_owes", "Field required"]),
+    ("claims.json", lambda r: r[0].update(member_owes=999.0),  # C-1001 billed 240
+     ["member_owes (999.0) is more than billed (240.0)"]),
+    # The /me/claims/{id} route only accepts "C-" + 4 digits, so a claim stored as
+    # "c-1001" could never be looked up there.
+    ("claims.json", lambda r: r[0].update(claim_id="c-1001"),
+     ["0.claim_id", "String should match pattern"]),
+    # An orphan claim: its owner doesn't exist (referential integrity, across files).
+    ("claims.json", lambda r: r[0].update(member_id="M999"),
+     ["claim C-1001 belongs to unknown member 'M999'"]),
+    # The classic slip: 20 meant as 20%. Coinsurance is a fraction (0.20).
+    ("coverage.json", lambda r: r[0].update(coinsurance=20),
+     ["0.coinsurance", "Input should be less than or equal to 1"]),
+    ("coverage.json", lambda r: r[2].update(cpt_code="7372"),  # a digit lost
+     ["2.cpt_code", "String should match pattern"]),
+    ("coverage.json", lambda r: r.append(dict(r[0])),
+     ["duplicate key ('GOLD-PPO', '73721')"]),
+])
+def test_a_broken_file_is_refused_with_the_file_and_problem_named(tmp_path, file, change, expected):
+    folder = _copy_and_break(tmp_path, file, change)
+    with pytest.raises(DataFileError) as err:
+        load_payer_data(folder)
+    message = str(err.value)
+    assert file in message
+    for fragment in expected:
+        assert fragment in message
+
+
+def test_invalid_json_and_a_missing_file_are_refused_too(tmp_path):
+    for name in FILES:
+        shutil.copy(DATA_DIR / name, tmp_path / name)
+    (tmp_path / "coverage.json").write_text('[{"plan_id": "GOLD-PPO",]')  # stray comma
+    # PYTHON (regex): (?s) lets "." match line breaks too; Pydantic's message spans lines.
+    with pytest.raises(DataFileError, match=r"(?s)coverage\.json.*Invalid JSON"):
+        load_payer_data(tmp_path)
+
+    (tmp_path / "claims.json").unlink()
+    with pytest.raises(DataFileError, match=r"claims\.json"):
+        load_payer_data(tmp_path)

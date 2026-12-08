@@ -1,49 +1,225 @@
 """Fake payer data: a stand-in for the real member, claims and coverage systems.
 
-CONCEPT: in production these would be separate services (a member database,
-a claims API, a benefits/coverage engine). Keeping them as plain dictionaries
-lets us build and test the agent before any real system exists. All names are
-synthetic, so no real PHI (protected health information) is ever used.
+M12 step 1: the data now lives in JSON files (data/payer/), one per "system", and
+is VALIDATED with Pydantic models when the app starts. All names are synthetic, so
+no real PHI (protected health information) is ever used.
+
+CONCEPT (data out of code): in production these are separate services: a member
+database, a claims API, a benefits/coverage engine. Our JSON files play those
+roles. The code no longer changes when the data does, and the next M12 steps
+(families, coverage dates, accumulators) mostly add fields to these files.
+
+CONCEPT (validate at the BOUNDARY, fail fast): data from outside the code (a file,
+an API, a database) is UNTRUSTED until checked, like the LLM's tool arguments.
+We check it ONCE, where it enters (here, at startup), against a schema (the
+Pydantic models below). Every later line of code can then trust it. A bad file
+stops the server from starting, with the file, record and field named. Real
+message for a typo in Asha's record (record 0):
+    DataFileError: data/payer/members.json: 1 validation error for
+                   list[function-after[_met_is_within_total(), Member]]
+    0.vison_plan_id
+      Extra inputs are not permitted [type=extra_forbidden, input_value='VISION-PLUS', ...]
+(The "function-after[...]" part is Pydantic naming the model together with its
+custom validator. "0.vison_plan_id" = record 0, field vison_plan_id.)
+Better than finding out from a member's wrong answer weeks later.
+"Parse, don't validate": the result is TYPED objects (member.plan_id), not dicts
+(member["plan_id"]), so the editor flags a typo before the code even runs.
+
+For interviews: "Data from outside the code is validated once at the boundary
+with a schema, failing fast at startup with the file and field named. After that,
+the code works with typed, trusted objects."
+
+NOTE: JSON has no comments, so the explanations of each field (deductible, CPT
+code, coinsurance...) live in the models below, which document the files' format.
 """
 
-# member_id -> member record.
-# CONCEPT (healthcare domain): the DEDUCTIBLE is what the member pays each year
-# before the plan starts sharing costs. "met" = already paid this year.
-# CONCEPT (healthcare domain): medical, dental and vision are usually SEPARATE
-# plans, each with its own rules, deductible and ID card. plan_id is the medical
-# plan. Ben has no vision coverage (None), so he must never get vision answers.
-MEMBERS = {
-    "M123": {"name": "Asha Rao", "plan_id": "GOLD-PPO",
-             "dental_plan_id": "DENTAL-PPO", "vision_plan_id": "VISION-PLUS",
-             "deductible_total": 2000.0, "deductible_met": 1150.0},
-    "M456": {"name": "Ben Ortiz", "plan_id": "SILVER-HMO",
-             "dental_plan_id": "DENTAL-PPO", "vision_plan_id": None,
-             "deductible_total": 3500.0, "deductible_met": 400.0},
-}
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
 
-# claim_id -> claim record.
-# CONCEPT: every claim stores its OWNER (member_id). The tools compare this to the
-# logged-in member to decide whether the caller may see it (authorization).
-# C-2001 belongs to M456, so M123 must never be able to read it.
-CLAIMS = {
-    "C-1001": {"member_id": "M123", "service": "Physical therapy",
-               "status": "paid", "billed": 240.0, "member_owes": 40.0},
-    "C-1002": {"member_id": "M123", "service": "MRI, knee",
-               "status": "pending", "billed": 1800.0, "member_owes": None},  # None = not decided yet
-    "C-2001": {"member_id": "M456", "service": "Office visit",
-               "status": "denied", "billed": 150.0, "member_owes": 150.0},
-}
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
-# (plan_id, CPT code) -> coverage rule.
-# PYTHON: a TUPLE like ("GOLD-PPO", "73721") can be a dict key because tuples are
-# immutable (unchangeable). Lists can't be keys. This gives a two-part lookup key.
-# CONCEPT (healthcare domain):
-#   - CPT codes identify procedures: 73721 = MRI of a lower-limb joint, 97110 = physical therapy.
-#   - prior_auth = the plan must approve the procedure BEFORE it happens.
-#   - coinsurance = the member pays a PERCENTAGE (0.20 = 20%) after the deductible.
-#   - copay = the member pays a FIXED amount per visit.
-COVERAGE = {
-    ("GOLD-PPO", "73721"): {"covered": True, "prior_auth": True, "coinsurance": 0.20},
-    ("GOLD-PPO", "97110"): {"covered": True, "prior_auth": False, "copay": 30.0},
-    ("SILVER-HMO", "73721"): {"covered": True, "prior_auth": True, "coinsurance": 0.30},
-}
+DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "payer"
+
+
+# =============================================================================
+# The schema: one model per kind of record
+# =============================================================================
+# CONCEPT (the three settings below, each closing a real hole):
+#   extra="forbid"  an unknown field is an ERROR, not silently ignored. Without it, a
+#                   typo like "vison_plan_id": "VISION-PLUS" would be dropped, and
+#                   vision_plan_id would default to None: Asha would silently LOSE
+#                   her vision plan (no error, just wrong answers).
+#   strict=True     no type guessing: the string "2000" is rejected for a number
+#                   (a JSON number 2000 is still fine for a float). In a data file, a
+#                   quoted number is a bug at the source, not something to fix up.
+#   frozen=True     records can't be changed after loading: a tool can't overwrite
+#                   member data by accident (member.deductible_met = 0 raises).
+#                   The request models in schemas.py are NOT strict: JSON from a
+#                   client is coerced as usual. Strictness is a choice per boundary.
+_STRICT = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+
+class Member(BaseModel):
+    model_config = _STRICT
+
+    member_id: str = Field(pattern=r"^M\d{3}$")  # e.g. "M123"
+    name: str = Field(min_length=1)
+    # CONCEPT (healthcare domain): medical, dental and vision are usually SEPARATE
+    # plans, each with its own rules, deductible and ID card. plan_id is the medical
+    # plan. Ben has no vision plan (null), so he must never get vision answers.
+    plan_id: str
+    dental_plan_id: str | None = None
+    vision_plan_id: str | None = None
+    # CONCEPT (healthcare domain): the DEDUCTIBLE is what the member pays each year
+    # before the plan starts sharing costs. "met" = already paid this year.
+    deductible_total: float = Field(ge=0)
+    deductible_met: float = Field(ge=0)
+
+    # PYDANTIC: a model_validator(mode="after") runs once all fields are valid, for
+    # rules that involve SEVERAL fields. Raising ValueError makes it a validation error.
+    @model_validator(mode="after")
+    def _met_is_within_total(self) -> "Member":
+        if self.deductible_met > self.deductible_total:
+            raise ValueError(f"deductible_met ({self.deductible_met}) is more than "
+                             f"deductible_total ({self.deductible_total})")
+        return self
+
+
+class Claim(BaseModel):
+    model_config = _STRICT
+
+    claim_id: str = Field(pattern=r"^C-\d{4}$")  # e.g. "C-1001"
+    # CONCEPT: every claim stores its OWNER. get_claim_status compares it with the
+    # logged-in member to decide whether the caller may see it (authorization).
+    member_id: str
+    service: str = Field(min_length=1)
+    status: Literal["paid", "pending", "denied"]  # TYPING: only these exact strings
+    billed: float = Field(ge=0)
+    # Required, but may be null: null = not decided yet (pending). Required on
+    # purpose, so a forgotten field is an error rather than a silent "pending".
+    member_owes: float | None = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _owes_matches_status(self) -> "Claim":
+        # A pending claim has no amount yet; a decided one must have one.
+        if (self.status == "pending") != (self.member_owes is None):
+            raise ValueError(f"member_owes must be null exactly when status is 'pending' "
+                             f"(status={self.status!r}, member_owes={self.member_owes})")
+        if self.member_owes is not None and self.member_owes > self.billed:
+            raise ValueError(f"member_owes ({self.member_owes}) is more than billed ({self.billed})")
+        return self
+
+
+class CoverageRule(BaseModel):
+    """One (plan, procedure) coverage rule.
+
+    CONCEPT (healthcare domain):
+      - CPT codes identify procedures: 73721 = MRI of a lower-limb joint, 97110 =
+        physical therapy. (Real ones can also end in a letter; ignored for the MVP.)
+      - prior_auth = the plan must approve the procedure BEFORE it happens.
+      - coinsurance = the member pays a PERCENTAGE after the deductible, written as a
+        fraction: 0.20 = 20%. The le=1 check catches the classic slip of writing 20.
+      - copay = the member pays a FIXED amount per visit.
+    """
+    model_config = _STRICT
+
+    plan_id: str
+    cpt_code: str = Field(pattern=r"^\d{5}$")
+    covered: bool
+    prior_auth: bool | None = None
+    coinsurance: float | None = Field(default=None, ge=0, le=1)
+    copay: float | None = Field(default=None, ge=0)
+
+
+# =============================================================================
+# Loading: read each file, validate it, index it, check links between files
+# =============================================================================
+class DataFileError(Exception):
+    """A data file is missing, isn't valid JSON, or breaks the schema."""
+
+
+# PYTHON: dataclass(frozen=True) = a small read-only bundle of values (see llm_agent.py).
+@dataclass(frozen=True)
+class PayerData:
+    members: dict[str, Member]                      # member_id -> Member
+    claims: dict[str, Claim]                        # claim_id -> Claim
+    coverage: dict[tuple[str, str], CoverageRule]   # (plan_id, cpt_code) -> rule
+
+
+# PYDANTIC: a TypeAdapter validates types that aren't a BaseModel, like list[Member].
+# Built ONCE here, with each type written out, because:
+#   - building one has a cost (Pydantic prepares its validator), so reuse it;
+#   - the type checker can see the real type. TypeAdapter(list[model]) with `model`
+#     a variable works at runtime, but Pylance can't tell what type that is and
+#     reports "Variable not allowed in type expression" (it did, before this fix).
+_MEMBERS_ADAPTER = TypeAdapter(list[Member])
+_CLAIMS_ADAPTER = TypeAdapter(list[Claim])
+_COVERAGE_ADAPTER = TypeAdapter(list[CoverageRule])
+
+
+# PYTHON: `def f[T](...)` is Python 3.12 generic syntax (as in tools.run_tool): T is
+# "whatever the adapter holds", so _read(path, _MEMBERS_ADAPTER) returns list[Member].
+def _read[T](path: Path, adapter: TypeAdapter[list[T]]) -> list[T]:
+    """Validate one file: a JSON list of records, each checked against its model."""
+    try:
+        # validate_json parses AND validates in one go; an error says which record
+        # (by position, from 0) and which field: "0.vison_plan_id".
+        return adapter.validate_json(path.read_bytes())
+    except (OSError, ValidationError) as e:
+        # Add the FILE to the message: Pydantic only knows the type, not the file.
+        # `from e` keeps the original error attached, for the full traceback.
+        raise DataFileError(f"{path}: {e}") from e
+
+
+def _index[T, K](records: list[T], key: Callable[[T], K], path: Path) -> dict[K, T]:
+    """Build {key: record}, refusing duplicate keys.
+
+    CONCEPT: the files are LISTS of records with the ID inside, not JSON objects
+    keyed by ID, because a JSON object with a repeated key silently keeps the LAST
+    one: {"M123": {..GOLD..}, "M123": {..SILVER..}} loads as just the SILVER record.
+    With a list, we see both and can refuse.
+    """
+    indexed: dict[K, T] = {}
+    for record in records:
+        k = key(record)
+        if k in indexed:
+            raise DataFileError(f"{path}: duplicate key {k!r}")
+        indexed[k] = record
+    return indexed
+
+
+def load_payer_data(directory: Path = DATA_DIR) -> PayerData:
+    """Load and validate members.json, claims.json and coverage.json from `directory`."""
+    members_file, claims_file, coverage_file = (
+        directory / "members.json", directory / "claims.json", directory / "coverage.json")
+
+    members = _index(_read(members_file, _MEMBERS_ADAPTER), lambda m: m.member_id, members_file)
+    claims = _index(_read(claims_file, _CLAIMS_ADAPTER), lambda c: c.claim_id, claims_file)
+    coverage = _index(_read(coverage_file, _COVERAGE_ADAPTER),
+                      lambda r: (r.plan_id, r.cpt_code), coverage_file)
+
+    # CONCEPT (REFERENTIAL INTEGRITY): a check ACROSS files, which no single model can
+    # do. A claim whose owner doesn't exist would be invisible to everyone (an orphan),
+    # and usually means a typo in member_id. A database enforces this with a FOREIGN
+    # KEY; with files, we check it ourselves.
+    for claim in claims.values():
+        if claim.member_id not in members:
+            raise DataFileError(f"{claims_file}: claim {claim.claim_id} belongs to "
+                                f"unknown member {claim.member_id!r}")
+
+    return PayerData(members=members, claims=claims, coverage=coverage)
+
+
+# Loaded ONCE, when this module is first imported (the server's startup, since
+# main.py imports tools.py, which imports this). A bad file stops the start right
+# here. It's 3 small files (well under a millisecond), so unlike the classifier and
+# the embedding model, there's no reason to defer it to the lifespan function.
+_DATA = load_payer_data()
+
+# The same three names as before step 1, so the rest of the app reads data the same
+# way: data.MEMBERS["M123"].plan_id (typed attributes now, instead of ["plan_id"]).
+MEMBERS = _DATA.members
+CLAIMS = _DATA.claims
+COVERAGE = _DATA.coverage

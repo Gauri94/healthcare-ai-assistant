@@ -214,7 +214,7 @@ def documents_for_member(member_id: str) -> tuple[str, ...]:
     member = data.MEMBERS.get(member_id)
     if member is None:
         raise ValueError(f"Unknown member {member_id!r}")
-    plans = (member["plan_id"], member.get("dental_plan_id"), member.get("vision_plan_id"))
+    plans = (member.plan_id, member.dental_plan_id, member.vision_plan_id)  # None = no such plan
     # PYTHON: a generator inside tuple(...) keeps only the plans that aren't None.
     return tuple(p for p in plans if p) + SHARED_DOCUMENTS
 

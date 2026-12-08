@@ -35,13 +35,14 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 | `app/tool_specs.py` | Tool definitions shown to the LLM, and validation of its tool calls |
 | `app/config.py`, `app/budget.py` | Settings from `.env`; daily spend cap |
 | `app/tools.py` | Async tools with authorization inside each tool, plus `run_tool` timeouts |
-| `app/data.py` | Fake member, claims and coverage data |
+| `app/data.py` | Loads and validates the payer data (Pydantic models, fail fast at startup) |
 | `scripts/try_tools.py` | Async demos: `gather`, timeouts, partial failure, the blocking trap |
 | `scripts/show_graph.py` | Prints the LangGraph agent as a Mermaid diagram |
 | `scripts/eval_emergency_rules.py` | Confusion matrix, recall and precision of the emergency rules on labeled data |
 | `scripts/train_emergency_classifier.py` | Trains the TF-IDF + logistic regression classifier, cross-validates it, picks the threshold for a 98% recall target, checks the challenge set and saves the model |
 | `scripts/eval_policy_search.py` | Measures BM25 and embedding search on 35 labeled questions: recall@1, recall@3 and MRR, plus the misses |
 | `data/` | Labeled synthetic messages for the emergency detector (training set and held-out challenge set) |
+| `data/payer/` | Synthetic payer data as JSON: members, claims, coverage rules |
 | `data/policies/` | Synthetic documents for RAG: medical plans (GOLD-PPO, SILVER-HMO), dental, vision, member FAQ and benefit programs |
 | `models/` | The trained classifier and its threshold, saved by the training script and loaded at startup |
 | `tests/` | pytest suite with a scripted fake LLM (`conftest.py`) |

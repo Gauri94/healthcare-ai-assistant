@@ -1,0 +1,26 @@
+[
+  {
+    "claim_id": "C-1001",
+    "member_id": "M123",
+    "service": "Physical therapy",
+    "status": "paid",
+    "billed": 240.0,
+    "member_owes": 40.0
+  },
+  {
+    "claim_id": "C-1002",
+    "member_id": "M123",
+    "service": "MRI, knee",
+    "status": "pending",
+    "billed": 1800.0,
+    "member_owes": null
+  },
+  {
+    "claim_id": "C-2001",
+    "member_id": "M456",
+    "service": "Office visit",
+    "status": "denied",
+    "billed": 150.0,
+    "member_owes": 150.0
+  }
+]

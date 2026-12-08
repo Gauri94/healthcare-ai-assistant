@@ -5,10 +5,12 @@ CONTRACT (chunking, document isolation, empty results), not search QUALITY.
 Quality is measured over many questions by scripts/eval_policy_search.py.
 """
 
+from datetime import date
+
 import numpy as np
 import pytest
 
-from app import data
+from app import clock, data
 from app.policy_search import (
     POLICY_DIR, _index, _vectors, documents_for_member, hybrid_search, load_chunks,
     reciprocal_rank_fusion, search_policy, semantic_search, tokenize, warm_up,
@@ -48,6 +50,16 @@ def test_each_member_searches_their_own_plans_plus_shared_documents():
     # M12 step 2: enrollment is PER PERSON. Arjun is on Asha's family plan but not on
     # its vision plan, so Arjun's searches leave VISION-PLUS out.
     assert documents_for_member("M125") == ("GOLD-PPO", "DENTAL-PPO", "FAQ", "PROGRAMS")
+
+
+def test_the_documents_follow_the_plans_active_on_the_date(monkeypatch):
+    # M12 step 4: Ravi dropped vision on 2026-08-31, so on 2026-12-08 no VISION-PLUS.
+    assert documents_for_member("M124") == ("GOLD-PPO", "DENTAL-PPO", "FAQ", "PROGRAMS")
+    assert documents_for_member("M124", on=date(2026, 8, 31))[2] == "VISION-PLUS"
+    # Ben searches GOLD-PPO from 2027-01-01: by an explicit date, or by the injected clock.
+    assert documents_for_member(BEN, on=date(2027, 1, 1)) == ("GOLD-PPO", "DENTAL-PPO", "FAQ", "PROGRAMS")
+    monkeypatch.setattr(clock, "today", lambda: date(2027, 1, 1))
+    assert documents_for_member(BEN)[0] == "GOLD-PPO"
 
 
 # SECURITY: the most important property. A wrong-plan answer ("yes, IVF is

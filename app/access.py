@@ -41,40 +41,9 @@ calls it, and the clock is injected so tests pin the date."
 from datetime import date
 
 from app import data
+from app.clock import age_on  # today() and age_on() moved to app/clock.py in step 4
 
 ADULT_AGE = 18  # the FAQ's line: "dependent children under 18" vs "18 and older"
-
-
-def today() -> date:
-    """The date used for age checks.
-
-    CONCEPT (INJECT THE CLOCK): time is an INPUT to this rule. Meera turns 18 on
-    2032-05-10, and from that day Asha may no longer see Meera's claims. A test
-    that reads the real clock would pass today and fail on that date, a "time bomb".
-    So the code asks THIS function for the date, and the tests replace it with a
-    fixed day (tests/conftest.py pins 2026-12-08), the same idea as replacing the
-    LLM with FakeLLM.
-    NOTE: date.today() is the SERVER's local date. Around midnight, a member in
-    another time zone may already be on the next day. Fine for a birthday cut-off
-    here; a real system decides whose time zone counts.
-    """
-    return date.today()
-
-
-def age_on(date_of_birth: date, on: date) -> int:
-    """Age in whole years on a given date.
-
-    Years between the two dates, minus 1 if the birthday hasn't come yet that year.
-    Meera (born 2014-05-10):
-        on 2032-05-09:  2032 - 2014 = 18, birthday not yet reached -> 17
-        on 2032-05-10:  18, birthday reached                       -> 18
-    PYTHON: tuples compare item by item, so (5, 9) < (5, 10) is True ("May 9 comes
-    before May 10"), and True counts as 1 when subtracted.
-    Born on February 29: in a non-leap year, (2, 28) < (2, 29), so the birthday
-    counts as March 1. (Legal rules on this vary; we keep the simple one.)
-    """
-    birthday_not_reached = (on.month, on.day) < (date_of_birth.month, date_of_birth.day)
-    return on.year - date_of_birth.year - birthday_not_reached
 
 
 def can_view_claims(viewer_id: str, patient_id: str, on: date) -> bool:

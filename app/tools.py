@@ -14,7 +14,7 @@ import asyncio  # Python's built-in library for async code: event loop, sleep, g
 from collections.abc import Coroutine  # type of an un-awaited coroutine (used by run_tool)
 from typing import Any
 
-from app import access, data  # works because app/__init__.py makes "app" a package
+from app import access, clock, data, eligibility  # works because app/__init__.py makes "app" a package
 from app.policy_search import document_title, documents_for_member, hybrid_search
 
 
@@ -97,7 +97,7 @@ async def get_claim_status(member_id: str, claim_id: str) -> dict:
     # dependent's with permission). Same identical message when refused: telling
     # Asha "C-1004 exists but it's private" would itself leak that Arjun (an adult)
     # had a claim. The prompt lets the model explain the GENERAL rule instead.
-    if claim is None or not access.can_view_claims(member_id, claim.member_id, on=access.today()):
+    if claim is None or not access.can_view_claims(member_id, claim.member_id, on=clock.today()):
         # PYTHON: f-string. Anything in {braces} is evaluated and inserted into the text.
         raise ToolError(f"No claim {claim_id} found on your account.")
 
@@ -123,7 +123,16 @@ async def check_coverage(member_id: str, cpt_code: str) -> dict:
 
     # Coverage depends on the member's PLAN, so we look up their plan_id first
     # and then use the (plan_id, cpt_code) tuple as the key.
-    rule = data.COVERAGE.get((member.plan_id, cpt_code))
+    # M12 step 4: the MEDICAL plan active TODAY (eligibility first, benefits second).
+    # Ben's knee MRI (73721): SILVER-HMO's rule (30% coinsurance) until 2026-12-31,
+    # GOLD-PPO's (20%) from 2027-01-01.
+    today = clock.today()
+    plan_id = eligibility.active_plan(member, "medical", today)
+    if plan_id is None:
+        # Not ELIGIBLE is different from "the plan doesn't cover it": say which.
+        return {"cpt_code": cpt_code, "covered": False,
+                "note": f"No active medical coverage on {today.isoformat()}."}
+    rule = data.COVERAGE.get((plan_id, cpt_code))
     if rule is None:
         # CONCEPT: "not covered" is a normal ANSWER, not an error, so we return it
         # instead of raising. Raise only when the tool genuinely couldn't do its job.
@@ -138,8 +147,31 @@ async def check_coverage(member_id: str, cpt_code: str) -> dict:
 # Enrollment: who is covered, on which plans (M12 step 2)
 # =============================================================================
 def _plans(member: data.Member) -> dict[str, str | None]:
-    return {"medical": member.plan_id, "dental": member.dental_plan_id,
-            "vision": member.vision_plan_id}  # None = not enrolled in that kind of plan
+    # M12 step 4: the plans active TODAY (None = not covered by that kind of plan today).
+    return eligibility.active_plans(member, clock.today())
+
+
+def _current_and_upcoming(member: data.Member) -> list[dict]:
+    """The member's own coverages that haven't ended, with their dates (M12 step 4).
+
+    So "Am I changing plans?" or "When does my coverage end?" can be answered. Ben on
+    2026-12-08:
+      [{"kind": "medical", "plan_id": "SILVER-HMO", "start": "2026-01-01", "last_day": "2026-12-31"},
+       {"kind": "medical", "plan_id": "GOLD-PPO", "start": "2027-01-01", "last_day": None},
+       {"kind": "dental", "plan_id": "DENTAL-PPO", "start": "2026-01-01", "last_day": None}]
+    last_day includes rules: Arjun's medical shows "2032-02-19" (the day before turning 26)
+    though the file has no end date. Ended coverages (Ravi's vision) are history, left out.
+    Dates as ISO strings: tool results are sent with json.dumps, which can't encode a date.
+    """
+    today = clock.today()
+    rows = []
+    for coverage in member.coverages:
+        last_day = eligibility.last_covered_day(member, coverage)
+        if last_day is None or last_day >= today:
+            rows.append({"kind": coverage.kind, "plan_id": coverage.plan_id,
+                         "start": coverage.start.isoformat(),
+                         "last_day": last_day.isoformat() if last_day else None})
+    return rows
 
 
 async def get_my_coverage(member_id: str) -> dict:
@@ -155,8 +187,10 @@ async def get_my_coverage(member_id: str) -> dict:
     Real output for Asha (M123), the subscriber:
       {"relationship": "self", "subscriber_name": "Asha Rao",
        "plans": {"medical": "GOLD-PPO", "dental": "DENTAL-PPO", "vision": "VISION-PLUS"},
+       "coverage_dates": [... Asha's own coverages with start and last_day (step 4) ...],
        "family": [
-         {"name": "Ravi Rao",  "relationship": "spouse", "plans": {... all three ...}},
+         {"name": "Ravi Rao",  "relationship": "spouse",
+          "plans": {"medical": "GOLD-PPO", "dental": "DENTAL-PPO", "vision": None}},  # ended 2026-08-31
          {"name": "Arjun Rao", "relationship": "child",
           "plans": {"medical": "GOLD-PPO", "dental": "DENTAL-PPO", "vision": None}},
          {"name": "Meera Rao", "relationship": "child", "plans": {... all three ...}}]}
@@ -174,7 +208,8 @@ async def get_my_coverage(member_id: str) -> dict:
     family = data.family_of(member_id)  # subscriber first
     result: dict = {"relationship": member.relationship,
                     "subscriber_name": family[0].name,
-                    "plans": _plans(member)}
+                    "plans": _plans(member),
+                    "coverage_dates": _current_and_upcoming(member)}  # own dates only (step 4)
     if member.relationship == "self":
         result["family"] = [{"name": m.name, "relationship": m.relationship, "plans": _plans(m)}
                             for m in family[1:]]  # Ben: [] (no dependents)

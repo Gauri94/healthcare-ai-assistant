@@ -14,16 +14,16 @@ an API, a database) is UNTRUSTED until checked, like the LLM's tool arguments.
 We check it ONCE, where it enters (here, at startup), against a schema (the
 Pydantic models below). Every later line of code can then trust it. A bad file
 stops the server from starting, with the file, record and field named. Real
-message for a typo in Asha's record (record 0):
+message for a typo in Ravi's record (record 1), "share_" for "shares_":
     DataFileError: data/payer/members.json: 1 validation error for
-                   list[function-after[_met_is_within_total(), Member]]
-    0.vison_plan_id
-      Extra inputs are not permitted [type=extra_forbidden, input_value='VISION-PLUS', ...]
+                   list[function-after[_check_fields(), Member]]
+    1.share_claims_with_subscriber
+      Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]
 (The "function-after[...]" part is Pydantic naming the model together with its
-custom validator. "0.vison_plan_id" = record 0, field vison_plan_id.)
+custom validator. "1.share_claims_with_subscriber" = record 1, that field.)
 Better than finding out from a member's wrong answer weeks later.
-"Parse, don't validate": the result is TYPED objects (member.plan_id), not dicts
-(member["plan_id"]), so the editor flags a typo before the code even runs.
+"Parse, don't validate": the result is TYPED objects (member.date_of_birth), not
+dicts (member["date_of_birth"]), so the editor flags a typo before the code even runs.
 
 For interviews: "Data from outside the code is validated once at the boundary
 with a schema, failing fast at startup with the file and field named. After that,
@@ -49,9 +49,9 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "payer"
 # =============================================================================
 # CONCEPT (the three settings below, each closing a real hole):
 #   extra="forbid"  an unknown field is an ERROR, not silently ignored. Without it, a
-#                   typo like "vison_plan_id": "VISION-PLUS" would be dropped, and
-#                   vision_plan_id would default to None: Asha would silently LOSE
-#                   the vision plan (no error, just wrong answers).
+#                   typo like "share_claims_with_subscriber": true would be dropped,
+#                   and the real field would default to False: Ravi's permission
+#                   would silently disappear (no error, just a wrong refusal).
 #   strict=True     no type guessing: the string "2000" is rejected for a number
 #                   (a JSON number 2000 is still fine for a float). In a data file, a
 #                   quoted number is a bug at the source, not something to fix up.
@@ -60,6 +60,34 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "payer"
 #                   The request models in schemas.py are NOT strict: JSON from a
 #                   client is coerced as usual. Strictness is a choice per boundary.
 _STRICT = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+CoverageKind = Literal["medical", "dental", "vision"]
+
+
+class Coverage(BaseModel):
+    """One ENROLLMENT: a person on one plan, from one date to another (M12 step 4).
+
+    CONCEPT (healthcare domain, ELIGIBILITY): coverage isn't a yes/no fact about a
+    person, it's a DATE RANGE per kind of plan. It starts on an EFFECTIVE date and
+    may end on a TERMINATION date (leaving the job, dropping a plan, switching plans
+    at open enrollment). "Is Ben covered by GOLD-PPO?" has no answer without "ON
+    WHICH DATE?": no on 2026-12-08, yes from 2027-01-01. Plans check eligibility on
+    the date of service before paying any claim.
+    Real enrollment files (X12 834) carry exactly this: a coverage type, a plan, and
+    start/end dates per person.
+    """
+    model_config = _STRICT
+
+    kind: CoverageKind
+    plan_id: str
+    start: date               # first covered day
+    end: date | None = None   # LAST covered day (inclusive); null = no end planned
+
+    @model_validator(mode="after")
+    def _ends_after_it_starts(self) -> "Coverage":
+        if self.end is not None and self.end < self.start:
+            raise ValueError(f"{self.kind} coverage ends ({self.end}) before it starts ({self.start})")
+        return self
 
 
 class Member(BaseModel):
@@ -88,14 +116,19 @@ class Member(BaseModel):
     # given it; Arjun hasn't. Default False: private unless the member opts in.
     shares_claims_with_subscriber: bool = False
     # CONCEPT (healthcare domain): medical, dental and vision are usually SEPARATE
-    # plans, each with its own rules, deductible and ID card. plan_id is the medical
-    # plan. Ben has no vision plan (null), so Ben must never get vision answers.
+    # plans, each with its own rules, deductible and ID card. Ben has no vision plan,
+    # so Ben must never get vision answers.
     # ENROLLMENT IS PER PERSON: Arjun is on the family's medical and dental plans,
     # but not vision. A dependent can be on FEWER of the subscriber's plans, never on
-    # a plan the subscriber doesn't have (checked in _check_families below).
-    plan_id: str
-    dental_plan_id: str | None = None
-    vision_plan_id: str | None = None
+    # a plan (or on dates) the subscriber doesn't have (see _check_families below).
+    # M12 step 4: a LIST of dated enrollments replaces the three plan fields
+    # (plan_id, dental_plan_id, vision_plan_id), because one person can have two
+    # medical plans over time. Ben's list:
+    #   medical SILVER-HMO  2026-01-01 .. 2026-12-31
+    #   medical GOLD-PPO    2027-01-01 .. (no end)     <- switched at open enrollment
+    #   dental  DENTAL-PPO  2026-01-01 .. (no end)
+    # Which plan applies TODAY is a question for app/eligibility.py, not a field.
+    coverages: list[Coverage] = Field(min_length=1)
     # CONCEPT (healthcare domain): the DEDUCTIBLE is what the member pays each year
     # before the plan starts sharing costs. "met" = already paid this year.
     # Per PERSON on our plans ("The annual deductible is $2,000 per person", GOLD-PPO),
@@ -106,10 +139,21 @@ class Member(BaseModel):
     # PYDANTIC: a model_validator(mode="after") runs once all fields are valid, for
     # rules that involve SEVERAL fields. Raising ValueError makes it a validation error.
     @model_validator(mode="after")
-    def _met_is_within_total(self) -> "Member":
+    def _check_fields(self) -> "Member":
         if self.deductible_met > self.deductible_total:
             raise ValueError(f"deductible_met ({self.deductible_met}) is more than "
                              f"deductible_total ({self.deductible_total})")
+        # M12 step 4: never two plans of the same kind on the same day. Two medical
+        # plans overlapping = which one pays? (Real life has "coordination of
+        # benefits" for two plans from DIFFERENT employers; one employer, one plan.)
+        # PYTHON: sorted by start date, each coverage must END before the next STARTS.
+        for kind in ("medical", "dental", "vision"):
+            spans = sorted((c for c in self.coverages if c.kind == kind), key=lambda c: c.start)
+            # PYTHON: zip(spans, spans[1:]) pairs each item with the next one.
+            for earlier, later in zip(spans, spans[1:]):
+                if earlier.end is None or earlier.end >= later.start:
+                    raise ValueError(f"two {kind} coverages overlap: {earlier.plan_id} "
+                                     f"(from {earlier.start}) and {later.plan_id} (from {later.start})")
         return self
 
 
@@ -246,9 +290,12 @@ def _check_families(members: dict[str, Member], path: Path) -> None:
       - exactly one "self" (the subscriber). None = nobody holds the coverage;
         two = whose plan is it?
       - at most one "spouse".
-      - each dependent is on the subscriber's medical plan, and on their dental and
-        vision plans or none. Dependents are covered UNDER the subscriber's plans,
-        so Ravi on SILVER-HMO while Asha is on GOLD-PPO is a data error.
+      - every coverage of a dependent sits INSIDE a coverage of the subscriber: same
+        kind, same plan, within its dates (step 4). Dependents are covered UNDER the
+        subscriber's enrollment, so these are data errors:
+          Ravi on SILVER-HMO while Asha is on GOLD-PPO      (different plan)
+          Ravi's medical starting 2025-06-01, Asha's 2026-01-01   (before the subscriber's)
+          Meera on VISION-PLUS in Ben's family              (Ben has no vision coverage)
     """
     # PYTHON: group the members by subscriber_id: {"S100": [Asha, Ravi, ...], "S200": [Ben]}.
     # setdefault(key, []) returns the list for that key, creating it the first time.
@@ -268,17 +315,22 @@ def _check_families(members: dict[str, Member], path: Path) -> None:
         for dependent in family:
             if dependent is subscriber:
                 continue
-            if dependent.plan_id != subscriber.plan_id:
-                raise DataFileError(
-                    f"{path}: {dependent.member_id} is on medical plan {dependent.plan_id!r}, "
-                    f"but subscriber {subscriber.member_id} is on {subscriber.plan_id!r}")
-            for kind in ("dental_plan_id", "vision_plan_id"):
-                # PYTHON: getattr(obj, "name") reads an attribute whose name is in a string.
-                plan = getattr(dependent, kind)
-                if plan is not None and plan != getattr(subscriber, kind):
+            for cov in dependent.coverages:
+                # PYTHON: any(...) is True if at least one item is True (stops at the first).
+                if not any(_inside(cov, sub) for sub in subscriber.coverages):
                     raise DataFileError(
-                        f"{path}: {dependent.member_id} has {kind}={plan!r}, which subscriber "
-                        f"{subscriber.member_id} doesn't have")
+                        f"{path}: {dependent.member_id}'s {cov.kind} coverage on {cov.plan_id} "
+                        f"({cov.start} to {cov.end or 'no end'}) isn't inside a {cov.kind} "
+                        f"coverage of subscriber {subscriber.member_id} on the same plan")
+
+
+def _inside(inner: Coverage, outer: Coverage) -> bool:
+    """Same kind and plan, and inner's dates fall within outer's (None = no end)."""
+    if (inner.kind, inner.plan_id) != (outer.kind, outer.plan_id) or inner.start < outer.start:
+        return False
+    if outer.end is None:
+        return True  # the subscriber's coverage has no end: anything later fits
+    return inner.end is not None and inner.end <= outer.end
 
 
 # Loaded ONCE, when this module is first imported (the server's startup, since
@@ -288,7 +340,7 @@ def _check_families(members: dict[str, Member], path: Path) -> None:
 _DATA = load_payer_data()
 
 # The same three names as before step 1, so the rest of the app reads data the same
-# way: data.MEMBERS["M123"].plan_id (typed attributes now, instead of ["plan_id"]).
+# way: data.MEMBERS["M123"].name (typed attributes now, instead of ["name"]).
 MEMBERS = _DATA.members
 CLAIMS = _DATA.claims
 COVERAGE = _DATA.coverage

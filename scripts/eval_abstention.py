@@ -30,7 +30,7 @@ from pathlib import Path
 import pandas as pd
 
 from app.policy_search import MIN_SIMILARITY, hybrid_search, semantic_search
-from scripts.eval_policy_search import evaluate, load_eval_set, scores
+from scripts.eval_policy_search import evaluate, load_eval_set, pin_eval_date, scores
 
 UNANSWERABLE_PATH = Path(__file__).resolve().parent.parent / "data" / "policy_unanswerable.csv"
 THRESHOLDS = (0.40, 0.45, 0.50, 0.55, 0.56, 0.60, 0.65, 0.70)
@@ -79,6 +79,7 @@ def sweep(unanswerable: pd.DataFrame, thresholds=THRESHOLDS) -> None:
 
 
 def main() -> None:
+    pin_eval_date()  # M12 step 4: the labels are for the plans members have on that date
     answerable, unanswerable = load_eval_set(), load_unanswerable()
     table = similarity_table(answerable, unanswerable)
 

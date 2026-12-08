@@ -5,9 +5,11 @@
     "relationship": "self",
     "name": "Asha Rao",
     "date_of_birth": "1980-03-14",
-    "plan_id": "GOLD-PPO",
-    "dental_plan_id": "DENTAL-PPO",
-    "vision_plan_id": "VISION-PLUS",
+    "coverages": [
+      {"kind": "medical", "plan_id": "GOLD-PPO", "start": "2026-01-01", "end": null},
+      {"kind": "dental", "plan_id": "DENTAL-PPO", "start": "2026-01-01", "end": null},
+      {"kind": "vision", "plan_id": "VISION-PLUS", "start": "2026-01-01", "end": null}
+    ],
     "deductible_total": 2000.0,
     "deductible_met": 1150.0
   },
@@ -17,9 +19,11 @@
     "relationship": "spouse",
     "name": "Ravi Rao",
     "date_of_birth": "1979-11-02",
-    "plan_id": "GOLD-PPO",
-    "dental_plan_id": "DENTAL-PPO",
-    "vision_plan_id": "VISION-PLUS",
+    "coverages": [
+      {"kind": "medical", "plan_id": "GOLD-PPO", "start": "2026-01-01", "end": null},
+      {"kind": "dental", "plan_id": "DENTAL-PPO", "start": "2026-01-01", "end": null},
+      {"kind": "vision", "plan_id": "VISION-PLUS", "start": "2026-01-01", "end": "2026-08-31"}
+    ],
     "deductible_total": 2000.0,
     "deductible_met": 300.0,
     "shares_claims_with_subscriber": true
@@ -30,9 +34,10 @@
     "relationship": "child",
     "name": "Arjun Rao",
     "date_of_birth": "2006-02-20",
-    "plan_id": "GOLD-PPO",
-    "dental_plan_id": "DENTAL-PPO",
-    "vision_plan_id": null,
+    "coverages": [
+      {"kind": "medical", "plan_id": "GOLD-PPO", "start": "2026-01-01", "end": null},
+      {"kind": "dental", "plan_id": "DENTAL-PPO", "start": "2026-01-01", "end": null}
+    ],
     "deductible_total": 2000.0,
     "deductible_met": 0.0
   },
@@ -42,9 +47,11 @@
     "relationship": "child",
     "name": "Meera Rao",
     "date_of_birth": "2014-05-10",
-    "plan_id": "GOLD-PPO",
-    "dental_plan_id": "DENTAL-PPO",
-    "vision_plan_id": "VISION-PLUS",
+    "coverages": [
+      {"kind": "medical", "plan_id": "GOLD-PPO", "start": "2026-01-01", "end": null},
+      {"kind": "dental", "plan_id": "DENTAL-PPO", "start": "2026-01-01", "end": null},
+      {"kind": "vision", "plan_id": "VISION-PLUS", "start": "2026-01-01", "end": null}
+    ],
     "deductible_total": 2000.0,
     "deductible_met": 250.0
   },
@@ -54,9 +61,11 @@
     "relationship": "self",
     "name": "Ben Ortiz",
     "date_of_birth": "1979-07-30",
-    "plan_id": "SILVER-HMO",
-    "dental_plan_id": "DENTAL-PPO",
-    "vision_plan_id": null,
+    "coverages": [
+      {"kind": "medical", "plan_id": "SILVER-HMO", "start": "2026-01-01", "end": "2026-12-31"},
+      {"kind": "medical", "plan_id": "GOLD-PPO", "start": "2027-01-01", "end": null},
+      {"kind": "dental", "plan_id": "DENTAL-PPO", "start": "2026-01-01", "end": null}
+    ],
     "deductible_total": 3500.0,
     "deductible_met": 400.0
   }

@@ -85,11 +85,13 @@ HONEST CAVEATS (good to say in an interview):
 """
 
 from collections.abc import Callable
+from datetime import date
 from functools import partial
 from pathlib import Path
 
 import pandas as pd
 
+from app import clock
 from app.policy_search import (
     HYBRID_ALPHA, SearchHit, hybrid_search, reciprocal_rank_fusion, search_policy,
     semantic_search, weighted_score_fusion,
@@ -97,6 +99,17 @@ from app.policy_search import (
 
 EVAL_PATH = Path(__file__).resolve().parent.parent / "data" / "policy_eval.csv"
 K = 3  # step 5 will give the LLM the top 3 sections
+
+# M12 step 4: the expected sections were labeled for the plans members have ON THIS
+# DATE (Ben on SILVER-HMO). From 2027-01-01 Ben searches GOLD-PPO, so with the real
+# clock the same script would score lower on New Year's Day with no code change.
+# Same fix as the tests (tests/conftest.py): a fixed date.
+EVAL_DATE = date(2026, 12, 8)
+
+
+def pin_eval_date() -> None:
+    """Make every eligibility lookup in this run use EVAL_DATE. Call first in main()."""
+    clock.today = lambda: EVAL_DATE
 
 # TYPING: "any function that takes (member_id, question, k) and returns hits".
 # evaluate() accepts any such function, so step 2b can measure a variant of the
@@ -222,6 +235,7 @@ def sweep_alpha() -> None:
 
 
 def main() -> None:
+    pin_eval_date()
     # Same questions, same metrics, one report per search method.
     results = {}
     for name, search in SEARCHES.items():

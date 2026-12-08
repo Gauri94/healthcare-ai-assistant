@@ -1,32 +1,18 @@
 """Who may see whose claims (M12 step 3): relationship, age on a given date, permission.
 
 Every test passes an explicit date. The rule changes on birthdays, so a test that
-read the real clock would be a time bomb (see access.today).
+read the real clock would be a time bomb (see app/clock.py).
 """
 
 from datetime import date
 
 import pytest
 
-from app.access import age_on, can_view_claims
+from app.access import can_view_claims
 
 TODAY = date(2026, 12, 8)
 ASHA, RAVI, ARJUN, MEERA, BEN = "M123", "M124", "M125", "M126", "M456"
-
-
-@pytest.mark.parametrize("on, expected", [
-    (date(2026, 12, 8), 12),
-    (date(2032, 5, 9), 17),   # the day before the 18th birthday
-    (date(2032, 5, 10), 18),  # the birthday itself
-])
-def test_age_counts_whole_years_and_waits_for_the_birthday(on, expected):
-    assert age_on(date(2014, 5, 10), on) == expected  # Meera's birth date
-
-
-def test_a_february_29_birthday_counts_as_march_1_in_other_years():
-    born = date(2008, 2, 29)
-    assert age_on(born, date(2026, 2, 28)) == 17
-    assert age_on(born, date(2026, 3, 1)) == 18
+# The age arithmetic itself (age_on) is tested in tests/test_clock.py.
 
 
 # Written out by hand from the FAQ rule: an independent oracle.

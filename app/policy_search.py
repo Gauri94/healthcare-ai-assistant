@@ -55,6 +55,7 @@ need fixed-size chunks with some overlap instead.)
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
@@ -62,7 +63,7 @@ import numpy as np
 from rank_bm25 import BM25Okapi
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 
-from app import data
+from app import clock, data, eligibility
 from app.embeddings import embed_passages, embed_query
 
 POLICY_DIR = Path(__file__).resolve().parent.parent / "data" / "policies"
@@ -201,8 +202,8 @@ def tokenize(text: str) -> list[str]:
     return [word for word in re.findall(r"[a-z0-9]+", text) if word not in STOPWORDS]
 
 
-def documents_for_member(member_id: str) -> tuple[str, ...]:
-    """The documents THIS member may search: their own plans + the shared ones.
+def documents_for_member(member_id: str, on: date | None = None) -> tuple[str, ...]:
+    """The documents THIS member may search: their plans active ON THAT DATE + the shared ones.
 
     SECURITY (same idea as the IDOR-safe routes in app/main.py): this is the ONLY
     place that decides which documents a search covers, and it reads the member's
@@ -210,13 +211,16 @@ def documents_for_member(member_id: str) -> tuple[str, ...]:
     LLM. So a SILVER-HMO member can't get a GOLD-PPO answer ("yes, IVF is covered"
     to a member whose plan excludes it), and Ben, who has no vision plan, can't get
     vision answers.
+    M12 step 4: plans ACTIVE on the date (default: today). Ben searches SILVER-HMO
+    until 2026-12-31 and GOLD-PPO from 2027-01-01; Ravi stopped searching VISION-PLUS
+    when that coverage ended on 2026-08-31.
     """
     member = data.MEMBERS.get(member_id)
     if member is None:
         raise ValueError(f"Unknown member {member_id!r}")
-    plans = (member.plan_id, member.dental_plan_id, member.vision_plan_id)  # None = no such plan
+    plans = eligibility.active_plans(member, on or clock.today())  # None = not covered
     # PYTHON: a generator inside tuple(...) keeps only the plans that aren't None.
-    return tuple(p for p in plans if p) + SHARED_DOCUMENTS
+    return tuple(p for p in plans.values() if p) + SHARED_DOCUMENTS
 
 
 @lru_cache(maxsize=None)

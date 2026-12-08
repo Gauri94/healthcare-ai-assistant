@@ -8,13 +8,15 @@ numbers. Two things can go wrong without anyone noticing:
 So we test both, the same way we'd test any other code.
 """
 
+from datetime import date
+
 import pandas as pd
 import pytest
 
-from app import data
+from app import clock, data
 from app.policy_search import POLICY_DIR, PolicyChunk, SearchHit, documents_for_member, load_chunks
 from scripts.eval_abstention import load_unanswerable
-from scripts.eval_policy_search import first_right_rank, load_eval_set, scores
+from scripts.eval_policy_search import first_right_rank, load_eval_set, pin_eval_date, scores
 
 ALL_CHUNK_IDS = {c.chunk_id for path in POLICY_DIR.glob("*.md") for c in load_chunks(path)}
 
@@ -70,6 +72,15 @@ def test_not_in_your_plan_questions_are_asked_by_members_without_that_plan():
     df = load_unanswerable()
     for member in df.loc[df["kind"] == "not_in_your_plan", "member_id"]:
         assert "VISION-PLUS" not in documents_for_member(member)
+
+
+def test_the_eval_uses_its_fixed_date_whatever_the_real_date(monkeypatch):
+    # M12 step 4: pretend the eval runs after Ben's plan change (2027-01-01).
+    monkeypatch.setattr(clock, "today", lambda: date(2027, 1, 1))
+    pin_eval_date()  # what main() does first
+    # Ben searches SILVER-HMO again: the plan the 11 Ben questions were labeled for.
+    # (monkeypatch puts the conftest clock back after the test, undoing the pin too.)
+    assert documents_for_member("M456")[0] == "SILVER-HMO"
 
 
 def _hit(chunk_id: str) -> SearchHit:

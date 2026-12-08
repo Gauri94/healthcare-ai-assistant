@@ -22,8 +22,12 @@ FILES = ("members.json", "claims.json", "coverage.json")
 def test_real_files_load_into_typed_records():
     loaded = load_payer_data()
     assert (len(loaded.members), len(loaded.claims), len(loaded.coverage)) == (5, 6, 3)
-    assert loaded.members["M123"].vision_plan_id == "VISION-PLUS"
-    assert loaded.members["M456"].vision_plan_id is None      # Ben: no vision plan
+    # M12 step 4: dated coverages. Ben has two medical plans over time, no vision.
+    assert [(c.kind, c.plan_id, str(c.start), str(c.end)) for c in loaded.members["M456"].coverages] == [
+        ("medical", "SILVER-HMO", "2026-01-01", "2026-12-31"),
+        ("medical", "GOLD-PPO", "2027-01-01", "None"),
+        ("dental", "DENTAL-PPO", "2026-01-01", "None"),
+    ]
     assert loaded.claims["C-1002"].member_owes is None        # pending: not decided yet
     assert loaded.coverage[("GOLD-PPO", "97110")].copay == 30.0
 
@@ -57,10 +61,10 @@ def _copy_and_break(tmp_path, file: str, change: Callable[[list[dict]], object])
 # PYTHON: each change is a lambda that EDITS the list of records in place.
 # dict.update / dict.pop / list.append all work inside a lambda (assignment doesn't).
 @pytest.mark.parametrize("file, change, expected", [
-    # A typo in an OPTIONAL field: without extra="forbid", Asha would silently lose
-    # the vision plan (vision_plan_id would default to None).
-    ("members.json", lambda r: r[0].update(vison_plan_id=r[0].pop("vision_plan_id")),
-     ["0.vison_plan_id", "Extra inputs are not permitted"]),
+    # A typo in an OPTIONAL field: without extra="forbid", Ravi's permission would
+    # silently disappear (shares_claims_with_subscriber would default to False).
+    ("members.json", lambda r: r[RAVI].update(share_claims_with_subscriber=r[RAVI].pop("shares_claims_with_subscriber")),
+     [f"{RAVI}.share_claims_with_subscriber", "Extra inputs are not permitted"]),
     # A quoted number: rejected by strict=True.
     ("members.json", lambda r: r[1].update(deductible_total="3500"),
      ["1.deductible_total", "Input should be a valid number"]),
@@ -91,15 +95,38 @@ def _copy_and_break(tmp_path, file: str, change: Callable[[list[dict]], object])
      [f"{RAVI}.relationship", "Input should be 'self', 'spouse' or 'child'"]),
     ("members.json", lambda r: r[RAVI].update(subscriber_id="100"),
      [f"{RAVI}.subscriber_id", "String should match pattern"]),
-    # A dependent is covered UNDER the subscriber's plans: same medical plan...
-    ("members.json", lambda r: r[RAVI].update(plan_id="SILVER-HMO"),
-     ["M124 is on medical plan 'SILVER-HMO', but subscriber M123 is on 'GOLD-PPO'"]),
-    # ...and no dental or vision plan the subscriber doesn't have.
-    ("members.json", lambda r: r[ARJUN].update(dental_plan_id="DENTAL-HMO"),
-     ["M125 has dental_plan_id='DENTAL-HMO', which subscriber M123 doesn't have"]),
-    # Meera moved into Ben's family (SILVER-HMO), still with VISION-PLUS: Ben has no vision plan.
-    ("members.json", lambda r: r[MEERA].update(subscriber_id="S200", plan_id="SILVER-HMO"),
-     ["M126 has vision_plan_id='VISION-PLUS', which subscriber M456 doesn't have"]),
+    # A dependent is covered UNDER the subscriber's enrollment (step 4: plan AND dates).
+    # A different plan:
+    ("members.json", lambda r: r[RAVI]["coverages"][0].update(plan_id="SILVER-HMO"),
+     ["M124's medical coverage on SILVER-HMO (2026-01-01 to no end) isn't inside a "
+      "medical coverage of subscriber M123 on the same plan"]),
+    ("members.json", lambda r: r[ARJUN]["coverages"][1].update(plan_id="DENTAL-HMO"),
+     ["M125's dental coverage on DENTAL-HMO"]),
+    # A kind of plan the subscriber doesn't have: Meera moved into Ben's family with
+    # only vision. Ben has no vision coverage.
+    ("members.json", lambda r: r[MEERA].update(
+        subscriber_id="S200",
+        coverages=[{"kind": "vision", "plan_id": "VISION-PLUS", "start": "2026-01-01", "end": None}]),
+     ["M126's vision coverage on VISION-PLUS (2026-01-01 to no end) isn't inside a "
+      "vision coverage of subscriber M456"]),
+    # Starting BEFORE the subscriber's coverage...
+    ("members.json", lambda r: r[RAVI]["coverages"][0].update(start="2025-06-01"),
+     ["M124's medical coverage on GOLD-PPO (2025-06-01 to no end) isn't inside"]),
+    # ...or lasting AFTER it: Asha's dental ends 2026-06-30, Ravi's has no end.
+    ("members.json", lambda r: r[ASHA]["coverages"][1].update(end="2026-06-30"),
+     ["M124's dental coverage on DENTAL-PPO (2026-01-01 to no end) isn't inside"]),
+    # ---- M12 step 4: the dates themselves ----
+    ("members.json", lambda r: r[ASHA]["coverages"][0].update(end="2025-12-31"),
+     ["medical coverage ends (2025-12-31) before it starts (2026-01-01)"]),
+    # Ben's SILVER-HMO running into GOLD-PPO's first day: two medical plans on 2027-01-01.
+    ("members.json", lambda r: r[BEN]["coverages"][0].update(end="2027-01-01"),
+     ["two medical coverages overlap: SILVER-HMO (from 2026-01-01) and GOLD-PPO (from 2027-01-01)"]),
+    ("members.json", lambda r: r[BEN]["coverages"][0].update(end=None),  # SILVER-HMO never ends
+     ["two medical coverages overlap"]),
+    ("members.json", lambda r: r[BEN]["coverages"][2].update(kind="hearing"),
+     [f"{BEN}.coverages.2.kind", "Input should be 'medical', 'dental' or 'vision'"]),
+    ("members.json", lambda r: r[ARJUN].update(coverages=[]),
+     [f"{ARJUN}.coverages", "List should have at least 1 item"]),
     ("claims.json", lambda r: r[0].update(status="approved"),
      ["0.status", "Input should be 'paid', 'pending' or 'denied'"]),
     ("claims.json", lambda r: r[1].update(member_owes=100.0),  # C-1002 is pending
@@ -131,6 +158,21 @@ def test_a_broken_file_is_refused_with_the_file_and_problem_named(tmp_path, file
     assert file in message
     for fragment in expected:
         assert fragment in message
+
+
+# SDET (THE OPPOSITE MISTAKE): a rule that is too strict refuses GOOD data, and the
+# broken-file cases above can't notice that. Mutation testing found two such gaps
+# ("<" turned into "<=" survived), so these valid edge cases must load.
+@pytest.mark.parametrize("change", [
+    # A one-day coverage: start and end on the same day (both days are inclusive).
+    lambda r: r[BEN]["coverages"][2].update(end="2026-01-01"),
+    # Asha's vision ends 2026-08-31, the same last day as Ravi's: a dependent's
+    # coverage may end WITH the subscriber's. (Meera's must end by then too.)
+    lambda r: [r[m]["coverages"][2].update(end="2026-08-31") for m in (ASHA, MEERA)],
+], ids=["one-day coverage", "dependent ends with the subscriber"])
+def test_valid_edge_cases_load(tmp_path, change):
+    folder = _copy_and_break(tmp_path, "members.json", change)
+    assert len(load_payer_data(folder).members) == 5
 
 
 def test_invalid_json_and_a_missing_file_are_refused_too(tmp_path):

@@ -14,7 +14,7 @@ from datetime import date
 
 import pytest
 
-from app import access
+from app import clock
 from app.tool_specs import TOOL_SPECS, parse_tool_call
 from app.tools import (
     MAX_QUERY_CHARS, ToolError, check_coverage, get_claim_status, get_deductible,
@@ -39,6 +39,27 @@ async def test_coverage_for_listed_procedure():
 async def test_unlisted_procedure_is_not_covered_rather_than_an_error():
     result = await check_coverage("M123", "99999")
     assert result["covered"] is False
+
+
+# ---- Eligibility dates (M12 step 4): the injected clock decides which plan applies ----
+
+async def test_coverage_follows_the_medical_plan_active_today(monkeypatch):
+    # 2026-12-08 (the conftest date): Ben is on SILVER-HMO.
+    assert await check_coverage("M456", "73721") == {
+        "cpt_code": "73721", "covered": True, "prior_auth": True, "coinsurance": 0.30}
+    assert (await check_coverage("M456", "97110"))["note"] == "Not listed in your plan."
+    # 2027-01-01: GOLD-PPO. The same question gets GOLD-PPO's rules, no code change.
+    monkeypatch.setattr(clock, "today", lambda: date(2027, 1, 1))
+    assert await check_coverage("M456", "73721") == {
+        "cpt_code": "73721", "covered": True, "prior_auth": True, "coinsurance": 0.20}
+    assert await check_coverage("M456", "97110") == {
+        "cpt_code": "97110", "covered": True, "prior_auth": False, "copay": 30.0}
+
+
+async def test_no_coverage_that_day_is_a_different_answer_from_not_listed(monkeypatch):
+    monkeypatch.setattr(clock, "today", lambda: date(2032, 2, 20))  # Arjun turns 26
+    assert await check_coverage("M125", "73721") == {
+        "cpt_code": "73721", "covered": False, "note": "No active medical coverage on 2032-02-20."}
 
 
 async def test_claim_result_does_not_expose_member_id():
@@ -89,9 +110,9 @@ async def test_subscriber_sees_an_adult_dependents_claim_only_with_permission():
 
 async def test_the_tool_uses_the_injected_clock(monkeypatch):
     # On Meera's 18th birthday Asha loses access. This also proves the tool asks
-    # access.today() and doesn't read the real clock itself (the real date is
+    # clock.today() and doesn't read the real clock itself (the real date is
     # 2026-12-08 as these tests are written, so only a moved clock can tell).
-    monkeypatch.setattr(access, "today", lambda: date(2032, 5, 10))
+    monkeypatch.setattr(clock, "today", lambda: date(2032, 5, 10))
     with pytest.raises(ToolError, match="No claim C-1005 found"):
         await get_claim_status("M123", "C-1005")
 
@@ -109,15 +130,15 @@ async def test_an_adult_dependent_sees_their_own_claim_without_a_patient_field()
 # ---- get_my_coverage: enrollment (M12 step 2) ----
 
 ALL_THREE = {"medical": "GOLD-PPO", "dental": "DENTAL-PPO", "vision": "VISION-PLUS"}
+NO_VISION = {"medical": "GOLD-PPO", "dental": "DENTAL-PPO", "vision": None}
 
 
 async def test_subscriber_sees_who_is_on_the_plan_and_on_which_plans():
     result = await get_my_coverage("M123")  # Asha, the subscriber
     assert (result["relationship"], result["subscriber_name"], result["plans"]) == ("self", "Asha Rao", ALL_THREE)
     assert result["family"] == [
-        {"name": "Ravi Rao", "relationship": "spouse", "plans": ALL_THREE},
-        {"name": "Arjun Rao", "relationship": "child",
-         "plans": {"medical": "GOLD-PPO", "dental": "DENTAL-PPO", "vision": None}},  # not on vision
+        {"name": "Ravi Rao", "relationship": "spouse", "plans": NO_VISION},   # vision ended 2026-08-31
+        {"name": "Arjun Rao", "relationship": "child", "plans": NO_VISION},   # never on vision
         {"name": "Meera Rao", "relationship": "child", "plans": ALL_THREE},
     ]
     # DATA MINIMIZATION: no member IDs, no deductibles for the family.
@@ -126,7 +147,7 @@ async def test_subscriber_sees_who_is_on_the_plan_and_on_which_plans():
 
 async def test_dependent_sees_their_own_coverage_but_not_the_family():
     result = await get_my_coverage("M124")  # Ravi, Asha's spouse
-    assert (result["relationship"], result["subscriber_name"], result["plans"]) == ("spouse", "Asha Rao", ALL_THREE)
+    assert (result["relationship"], result["subscriber_name"], result["plans"]) == ("spouse", "Asha Rao", NO_VISION)
     assert "family" not in result
     assert "Only the subscriber" in result["note"]   # so the model can explain why
     assert "Arjun" not in str(result) and "Meera" not in str(result)
@@ -141,6 +162,34 @@ async def test_subscriber_without_dependents_has_an_empty_family():
 async def test_coverage_for_an_unknown_member_is_a_tool_error():
     with pytest.raises(ToolError, match="Member not found"):
         await get_my_coverage("M999")
+
+
+async def test_coverage_dates_show_the_upcoming_plan_change():
+    result = await get_my_coverage("M456")  # Ben, on 2026-12-08
+    assert result["coverage_dates"] == [
+        {"kind": "medical", "plan_id": "SILVER-HMO", "start": "2026-01-01", "last_day": "2026-12-31"},
+        {"kind": "medical", "plan_id": "GOLD-PPO", "start": "2027-01-01", "last_day": None},
+        {"kind": "dental", "plan_id": "DENTAL-PPO", "start": "2026-01-01", "last_day": None},
+    ]
+
+
+async def test_coverage_dates_include_the_age_limit_and_leave_out_ended_coverage():
+    arjun = await get_my_coverage("M125")
+    # The file has no end date for Arjun; the age rule gives one.
+    assert [row["last_day"] for row in arjun["coverage_dates"]] == ["2032-02-19", "2032-02-19"]
+    ravi = await get_my_coverage("M124")
+    assert [row["kind"] for row in ravi["coverage_dates"]] == ["medical", "dental"]  # vision ended 2026-08-31
+
+
+@pytest.mark.parametrize("today, medical, listed", [
+    (date(2026, 12, 31), "SILVER-HMO", ["SILVER-HMO", "GOLD-PPO", "DENTAL-PPO"]),  # the last day still counts
+    (date(2027, 1, 1), "GOLD-PPO", ["GOLD-PPO", "DENTAL-PPO"]),
+])
+async def test_ben_on_each_side_of_the_plan_change(monkeypatch, today, medical, listed):
+    monkeypatch.setattr(clock, "today", lambda: today)
+    result = await get_my_coverage("M456")
+    assert result["plans"]["medical"] == medical
+    assert [row["plan_id"] for row in result["coverage_dates"]] == listed
 
 
 # ---- search_plan_documents (M8 step 5c) ----

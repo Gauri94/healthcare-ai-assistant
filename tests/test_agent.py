@@ -47,7 +47,7 @@ async def test_member_id_smuggled_into_tool_arguments_is_ignored(engine, fake_ll
     # It got the LOGGED-IN member's numbers (M123: 850 left), not M456's (3100 left).
     call = result.tool_calls[0]
     assert call.ok and call.result is not None
-    assert call.result["remaining"] == 850.0
+    assert call.result["deductible"]["remaining"] == 850.0
     assert result.tool_calls[0].args == {}  # the smuggled argument was dropped
 
 
@@ -224,6 +224,19 @@ async def test_daily_budget_reached_falls_back_without_calling_the_llm(engine, f
     assert result.mode == "fallback"
     assert result.fallback_reason == "daily LLM budget reached"
     assert "$850.00 is left" in result.reply  # the rule-based planner still helped
+    # M12 step 5: Asha's own limit is the closer one, so the family isn't mentioned.
+    assert "family" not in result.reply
+
+
+async def test_fallback_reply_names_the_family_total_when_it_decides(engine, fake_llm, monkeypatch):
+    # M12 step 5. Ravi has paid $300 of $2,000, but the family $2,900 of $4,000, so
+    # $1,100 is left. Without the family part, "$300 of $2,000, $1,100 left" reads
+    # like an arithmetic error.
+    monkeypatch.setattr(budget.tracker, "_spent_usd", 1.0)
+    result = await ask(engine, "M124", "what's my deductible?")
+    assert result.reply == ("You've met $300.00 of your $2,000.00 deductible, and your family has met "
+                            "$2,900.00 of its $4,000.00, so $1,100.00 is left. "
+                            "Out-of-pocket maximum: $5,580.00 left.")
 
 
 async def test_kill_switch_budget_zero_turns_llm_off(engine, fake_llm, monkeypatch):

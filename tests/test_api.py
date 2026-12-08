@@ -35,12 +35,15 @@ def test_requests_without_a_valid_token_get_401(client, headers):
 
 
 def test_each_member_sees_only_their_own_data(client):
-    assert client.get("/me/deductible", headers=ASHA).json()["remaining"] == 850.0
-    assert client.get("/me/deductible", headers=BEN).json()["remaining"] == 3100.0
-    # M12 step 2: Ravi, on Asha's plan, logs in with their own token and gets their OWN deductible
-    # (2000 - 300), not the subscriber's.
-    ravi = {"Authorization": "Bearer token-ravi"}
-    assert client.get("/me/deductible", headers=ravi).json()["remaining"] == 1700.0
+    assert client.get("/me/deductible", headers=ASHA).json()["deductible"]["remaining"] == 850.0
+    ben = client.get("/me/deductible", headers=BEN).json()
+    assert ben["deductible"]["remaining"] == 3100.0
+    assert ben["deductible"]["family"] is None  # individual coverage (M12 step 5)
+    # M12 step 2: Ravi, on Asha's plan, logs in with their own token and gets their OWN
+    # deductible ($300 paid), not the subscriber's ($1,150). Step 5: $1,100 left, not
+    # $1,700, because the family's total ($2,900 of $4,000) is closer to its limit.
+    ravi = client.get("/me/deductible", headers={"Authorization": "Bearer token-ravi"}).json()
+    assert (ravi["deductible"]["individual"]["met"], ravi["deductible"]["remaining"]) == (300.0, 1100.0)
 
 
 def test_every_login_token_belongs_to_a_real_member():

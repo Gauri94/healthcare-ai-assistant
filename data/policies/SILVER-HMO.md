@@ -1,7 +1,7 @@
 # SILVER-HMO Evidence of Coverage (synthetic, for demo only)
 
 ## About this plan
-SILVER-HMO is a health maintenance organization (HMO) plan. You must choose a primary care provider (PCP) from the plan's network, and your PCP coordinates your care. Only in-network care is covered, except for emergencies and approved exceptions. The annual deductible is $3,500 per person. The out-of-pocket maximum is $8,000 per person per year.
+SILVER-HMO is a health maintenance organization (HMO) plan. You must choose a primary care provider (PCP) from the plan's network, and your PCP coordinates your care. Only in-network care is covered, except for emergencies and approved exceptions. The annual deductible is $3,500 per person and $7,000 per family. On family coverage, a person's deductible is met when they reach $3,500 or when the family together reaches $7,000, whichever comes first. The out-of-pocket maximum is $8,000 per person and $16,000 per family per year, and works the same way.
 
 ## Emergency care
 Emergency room care is covered at any hospital, in or out of network. The emergency room copay is $400 per visit and is waived if you are admitted to the hospital. You do not need a referral or prior authorization for emergency care. Ground and air ambulance transport is covered when medically necessary, at 30% coinsurance after the deductible. If you think you are having a medical emergency, call 911.

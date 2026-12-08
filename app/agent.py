@@ -106,8 +106,14 @@ def _describe(call: ToolCall) -> str:
 
     r = call.result or {}
     if call.name == "get_deductible":
-        return (f"You've met ${r['deductible_met']:,.2f} of your ${r['deductible_total']:,.2f} "
-                f"deductible, so ${r['remaining']:,.2f} is left.")
+        # M12 step 5: mention the family total only when it's the one that decides.
+        d = r["deductible"]
+        own, family = d["individual"], d["family"]
+        text = f"You've met ${own['met']:,.2f} of your ${own['limit']:,.2f} deductible"
+        if family is not None and family["remaining"] < own["remaining"]:
+            text += f", and your family has met ${family['met']:,.2f} of its ${family['limit']:,.2f}"
+        return (text + f", so ${d['remaining']:,.2f} is left. "
+                f"Out-of-pocket maximum: ${r['out_of_pocket']['remaining']:,.2f} left.")
     if call.name == "get_claim_status":
         owes = "not decided yet" if r["member_owes"] is None else f"${r['member_owes']:,.2f}"
         return f"Claim {r['claim_id']} ({r['service']}) is {r['status']}. You owe: {owes}."

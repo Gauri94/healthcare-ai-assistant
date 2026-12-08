@@ -55,8 +55,7 @@ def _person(relationship: Literal["self", "spouse", "child"], end: date | None) 
     """A made-up member born on Arjun's birth date (turns 26 on 2032-02-20), one medical coverage."""
     return Member(member_id="M900", subscriber_id="S900", relationship=relationship, name="Test Person",
                   date_of_birth=date(2006, 2, 20),
-                  coverages=[Coverage(kind="medical", plan_id="GOLD-PPO", start=date(2026, 1, 1), end=end)],
-                  deductible_total=0.0, deductible_met=0.0)
+                  coverages=[Coverage(kind="medical", plan_id="GOLD-PPO", start=date(2026, 1, 1), end=end)])
 
 
 @pytest.mark.parametrize("relationship, end, expected", [

@@ -1,0 +1,4 @@
+[
+  {"plan_id": "GOLD-PPO", "deductible_individual": 2000.0, "deductible_family": 4000.0, "oop_max_individual": 6000.0, "oop_max_family": 12000.0},
+  {"plan_id": "SILVER-HMO", "deductible_individual": 3500.0, "deductible_family": 7000.0, "oop_max_individual": 8000.0, "oop_max_family": 16000.0}
+]

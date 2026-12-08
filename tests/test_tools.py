@@ -25,8 +25,29 @@ from app.tools import (
 # ---- Tools: facts and arithmetic ----
 
 async def test_deductible_remaining_is_computed_in_code():
-    result = await get_deductible("M123")
-    assert result == {"deductible_total": 2000.0, "deductible_met": 1150.0, "remaining": 850.0}
+    result = await get_deductible("M123")  # Asha, family coverage on GOLD-PPO, 2026
+    # The WHOLE dict: this is exactly what the LLM sees (M12 step 5 shape).
+    assert result == {
+        "plan_id": "GOLD-PPO", "plan_year": 2026,
+        "deductible": {"individual": {"limit": 2000.0, "met": 1150.0, "remaining": 850.0},
+                       "family": {"limit": 4000.0, "met": 2900.0, "remaining": 1100.0},
+                       "remaining": 850.0},
+        "out_of_pocket": {"individual": {"limit": 6000.0, "met": 1390.0, "remaining": 4610.0},
+                          "family": {"limit": 12000.0, "met": 3335.0, "remaining": 8665.0},
+                          "remaining": 4610.0},
+    }
+
+
+async def test_deductible_follows_the_injected_clock_into_the_new_plan_year(monkeypatch):
+    monkeypatch.setattr(clock, "today", lambda: date(2027, 1, 1))
+    result = await get_deductible("M456")  # Ben: GOLD-PPO from today, nothing paid yet
+    assert (result["plan_id"], result["plan_year"], result["deductible"]["remaining"]) == ("GOLD-PPO", 2027, 2000.0)
+
+
+async def test_deductible_without_medical_coverage_is_a_tool_error(monkeypatch):
+    monkeypatch.setattr(clock, "today", lambda: date(2032, 2, 20))  # Arjun turns 26
+    with pytest.raises(ToolError, match="No active medical coverage on 2032-02-20"):
+        await get_deductible("M125")
 
 
 async def test_coverage_for_listed_procedure():

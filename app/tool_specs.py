@@ -29,8 +29,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "get_deductible",
-            "description": "Get the logged-in member's annual deductible: total, amount met so far "
-                           "this year, and amount remaining.",
+            "description": "Get the logged-in member's deductible and out-of-pocket maximum for "
+                           "this plan year: limit, amount met and amount remaining, for the member "
+                           "and, on family coverage, the family. Each 'remaining' at the top of a "
+                           "block is the amount actually left (the family limit already applied).",
             "parameters": {"type": "object", "properties": {}, "required": []},
         },
     },

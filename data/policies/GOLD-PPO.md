@@ -1,7 +1,7 @@
 # GOLD-PPO Evidence of Coverage (synthetic, for demo only)
 
 ## About this plan
-GOLD-PPO is a preferred provider organization (PPO) plan. You can see any licensed provider, but you pay less when you use in-network providers. You do not need to choose a primary care provider, and you do not need referrals. The annual deductible is $2,000 per person. The out-of-pocket maximum is $6,000 per person per year. After you reach it, the plan pays 100% of covered in-network services for the rest of the year.
+GOLD-PPO is a preferred provider organization (PPO) plan. You can see any licensed provider, but you pay less when you use in-network providers. You do not need to choose a primary care provider, and you do not need referrals. The annual deductible is $2,000 per person and $4,000 per family. On family coverage, a person's deductible is met when they reach $2,000 or when the family together reaches $4,000, whichever comes first. The out-of-pocket maximum is $6,000 per person and $12,000 per family per year, and works the same way. After you reach it, the plan pays 100% of covered in-network services for the rest of the year.
 
 ## Emergency care
 Emergency room care is covered at any hospital, in or out of network, at the in-network cost share. The emergency room copay is $250 per visit and is waived if you are admitted to the hospital. You do not need prior authorization for emergency care. Ground and air ambulance transport is covered when medically necessary, at 20% coinsurance after the deductible. If you think you are having a medical emergency, call 911.

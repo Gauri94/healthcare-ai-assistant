@@ -16,12 +16,13 @@ from pydantic import ValidationError
 from app import data
 from app.data import DATA_DIR, DataFileError, load_payer_data
 
-FILES = ("members.json", "claims.json", "coverage.json")
+FILES = ("members.json", "claims.json", "coverage.json", "plan_limits.json", "accumulators.json")
 
 
 def test_real_files_load_into_typed_records():
     loaded = load_payer_data()
     assert (len(loaded.members), len(loaded.claims), len(loaded.coverage)) == (5, 6, 3)
+    assert (len(loaded.plan_limits), len(loaded.accumulators)) == (2, 5)  # step 5
     # M12 step 4: dated coverages. Ben has two medical plans over time, no vision.
     assert [(c.kind, c.plan_id, str(c.start), str(c.end)) for c in loaded.members["M456"].coverages] == [
         ("medical", "SILVER-HMO", "2026-01-01", "2026-12-31"),
@@ -35,7 +36,7 @@ def test_real_files_load_into_typed_records():
 def test_records_are_read_only():
     # frozen=True: a tool can't change member data by accident.
     with pytest.raises(ValidationError, match="frozen"):
-        data.MEMBERS["M123"].deductible_met = 0.0  # type: ignore[misc]
+        data.ACCUMULATORS[("M123", "GOLD-PPO", 2026)].deductible_met = 0.0  # type: ignore[misc]
 
 
 def test_family_of_lists_the_subscriber_first_from_any_family_member():
@@ -66,10 +67,8 @@ def _copy_and_break(tmp_path, file: str, change: Callable[[list[dict]], object])
     ("members.json", lambda r: r[RAVI].update(share_claims_with_subscriber=r[RAVI].pop("shares_claims_with_subscriber")),
      [f"{RAVI}.share_claims_with_subscriber", "Extra inputs are not permitted"]),
     # A quoted number: rejected by strict=True.
-    ("members.json", lambda r: r[1].update(deductible_total="3500"),
-     ["1.deductible_total", "Input should be a valid number"]),
-    ("members.json", lambda r: r[0].update(deductible_met=2500.0),
-     ["deductible_met (2500.0) is more than deductible_total (2000.0)"]),
+    ("plan_limits.json", lambda r: r[1].update(deductible_individual="3500"),
+     ["1.deductible_individual", "Input should be a valid number"]),
     ("members.json", lambda r: r[0].update(member_id="123"),
      ["0.member_id", "String should match pattern"]),
     # ---- M12 step 3: birth date and permission ----
@@ -149,6 +148,35 @@ def _copy_and_break(tmp_path, file: str, change: Callable[[list[dict]], object])
      ["2.cpt_code", "String should match pattern"]),
     ("coverage.json", lambda r: r.append(dict(r[0])),
      ["duplicate key ('GOLD-PPO', '73721')"]),
+    # ---- M12 step 5: plan limits ----
+    ("plan_limits.json", lambda r: r[0].update(deductible_family=1500.0),
+     ["deductible_individual (2000.0) is more than deductible_family (1500.0)"]),
+    # A deductible the OOP max would stop before you could ever reach it.
+    ("plan_limits.json", lambda r: r[1].update(deductible_individual=9000.0, deductible_family=18000.0),
+     ["deductible_individual (9000.0) is more than oop_max_individual (8000.0)"]),
+    ("plan_limits.json", lambda r: r.pop(0),  # GOLD-PPO's limits missing
+     ["no limits for GOLD-PPO, the medical plan of M123"]),
+    ("plan_limits.json", lambda r: r.append(dict(r[0])),
+     ["duplicate key 'GOLD-PPO'"]),
+    # ---- M12 step 5: accumulators ----
+    ("accumulators.json", lambda r: r[0].update(oop_met=1000.0),  # Asha's deductible_met is 1150
+     ["oop_met (1000.0) is less than deductible_met (1150.0)"]),
+    ("accumulators.json", lambda r: r[0].update(year=226),  # a digit lost
+     ["0.year", "Input should be greater than or equal to 2000"]),
+    ("accumulators.json", lambda r: r[0].update(member_id="M999"),
+     ["accumulator for unknown member 'M999'"]),
+    ("accumulators.json", lambda r: r[0].update(plan_id="DENTAL-PPO"),
+     ["accumulator for M123 on DENTAL-PPO, which has no limits"]),
+    # Ben's GOLD-PPO starts in 2027, so 2026 amounts on it are a data error.
+    ("accumulators.json", lambda r: r[4].update(plan_id="GOLD-PPO"),
+     ["M456 has amounts on GOLD-PPO for 2026 but wasn't on that plan that year"]),
+    ("accumulators.json", lambda r: r[0].update(deductible_met=2500.0, oop_met=2600.0),
+     ["M123's 2026 amounts on GOLD-PPO are over the individual limits"]),
+    # Every person within $2,000, but the family over $4,000: 1150 + 1999 + 1200 + 250.
+    ("accumulators.json", lambda r: r[1].update(deductible_met=1999.0, oop_met=1999.0),
+     ["family S100's 2026 amounts on GOLD-PPO (deductible 4599.0", "over the family limits"]),
+    ("accumulators.json", lambda r: r.append(dict(r[0])),
+     ["duplicate key ('M123', 'GOLD-PPO', 2026)"]),
 ])
 def test_a_broken_file_is_refused_with_the_file_and_problem_named(tmp_path, file, change, expected):
     folder = _copy_and_break(tmp_path, file, change)
@@ -163,15 +191,22 @@ def test_a_broken_file_is_refused_with_the_file_and_problem_named(tmp_path, file
 # SDET (THE OPPOSITE MISTAKE): a rule that is too strict refuses GOOD data, and the
 # broken-file cases above can't notice that. Mutation testing found two such gaps
 # ("<" turned into "<=" survived), so these valid edge cases must load.
-@pytest.mark.parametrize("change", [
+@pytest.mark.parametrize("file, change", [
     # A one-day coverage: start and end on the same day (both days are inclusive).
-    lambda r: r[BEN]["coverages"][2].update(end="2026-01-01"),
+    ("members.json", lambda r: r[BEN]["coverages"][2].update(end="2026-01-01")),
     # Asha's vision ends 2026-08-31, the same last day as Ravi's: a dependent's
     # coverage may end WITH the subscriber's. (Meera's must end by then too.)
-    lambda r: [r[m]["coverages"][2].update(end="2026-08-31") for m in (ASHA, MEERA)],
-], ids=["one-day coverage", "dependent ends with the subscriber"])
-def test_valid_edge_cases_load(tmp_path, change):
-    folder = _copy_and_break(tmp_path, "members.json", change)
+    ("members.json", lambda r: [r[m]["coverages"][2].update(end="2026-08-31") for m in (ASHA, MEERA)]),
+    # M12 step 5: amounts exactly AT a limit are fine (the limit is reached, not passed).
+    ("accumulators.json", lambda r: r[0].update(deductible_met=2000.0, oop_met=2000.0)),  # Asha
+    ("accumulators.json", lambda r: r[1].update(deductible_met=1400.0, oop_met=1400.0)),  # family = 4000
+    # Ben's first GOLD-PPO year: amounts in 2027, the year that coverage starts.
+    ("accumulators.json", lambda r: r.append({"member_id": "M456", "plan_id": "GOLD-PPO", "year": 2027,
+                                              "deductible_met": 0.0, "oop_met": 30.0})),
+], ids=["one-day coverage", "dependent ends with the subscriber", "individual at the limit",
+        "family at the limit", "Ben's 2027 plan"])
+def test_valid_edge_cases_load(tmp_path, file, change):
+    folder = _copy_and_break(tmp_path, file, change)
     assert len(load_payer_data(folder).members) == 5
 
 

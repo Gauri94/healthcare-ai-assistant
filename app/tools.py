@@ -14,7 +14,7 @@ import asyncio  # Python's built-in library for async code: event loop, sleep, g
 from collections.abc import Coroutine  # type of an un-awaited coroutine (used by run_tool)
 from typing import Any
 
-from app import access, clock, data, eligibility  # works because app/__init__.py makes "app" a package
+from app import access, accumulators, clock, data, eligibility  # works because app/__init__.py makes "app" a package
 from app.policy_search import document_title, documents_for_member, hybrid_search
 
 
@@ -71,13 +71,23 @@ async def get_deductible(member_id: str) -> dict:
     # CONCEPT: the arithmetic happens HERE in code, not in the LLM. LLMs are
     # unreliable at math and may invent numbers; tools return exact facts and the
     # LLM only puts them into words.
-    # M12 step 1: member is a typed, validated Member (app/data.py), so it's
-    # member.deductible_total, not member["deductible_total"]. A typo is now flagged
-    # by the editor, and the loader already guaranteed deductible_met <= deductible_total.
-    remaining = member.deductible_total - member.deductible_met
-    return {"deductible_total": member.deductible_total,
-            "deductible_met": member.deductible_met,
-            "remaining": remaining}
+    # M12 step 5: the deductible AND the out-of-pocket maximum, for the person and
+    # (on family coverage) the family, for the plan active today. Real output for Ravi:
+    #   {"plan_id": "GOLD-PPO", "plan_year": 2026,
+    #    "deductible": {"individual": {"limit": 2000.0, "met": 300.0, "remaining": 1700.0},
+    #                   "family":     {"limit": 4000.0, "met": 2900.0, "remaining": 1100.0},
+    #                   "remaining": 1100.0},
+    #    "out_of_pocket": {... same shape ...}}
+    # The top "remaining" is THE answer to "how much is left?": the family rule is
+    # already applied, so the LLM never has to compare or subtract.
+    # SECURITY (DATA MINIMIZATION): the family part is a TOTAL. It doesn't say who
+    # paid what, the same as the family line on a real Explanation of Benefits. Each
+    # person's own amounts stay private (claim access rules are in app/access.py).
+    today = clock.today()
+    result = accumulators.totals(member, today)
+    if result is None:
+        raise ToolError(f"No active medical coverage on {today.isoformat()}.")
+    return result
 
 
 async def get_claim_status(member_id: str, claim_id: str) -> dict:

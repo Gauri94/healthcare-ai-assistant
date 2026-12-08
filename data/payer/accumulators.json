@@ -1,0 +1,7 @@
+[
+  {"member_id": "M123", "plan_id": "GOLD-PPO", "year": 2026, "deductible_met": 1150.0, "oop_met": 1390.0},
+  {"member_id": "M124", "plan_id": "GOLD-PPO", "year": 2026, "deductible_met": 300.0, "oop_met": 420.0},
+  {"member_id": "M125", "plan_id": "GOLD-PPO", "year": 2026, "deductible_met": 1200.0, "oop_met": 1275.0},
+  {"member_id": "M126", "plan_id": "GOLD-PPO", "year": 2026, "deductible_met": 250.0, "oop_met": 250.0},
+  {"member_id": "M456", "plan_id": "SILVER-HMO", "year": 2026, "deductible_met": 400.0, "oop_met": 550.0}
+]

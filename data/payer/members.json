@@ -9,9 +9,7 @@
       {"kind": "medical", "plan_id": "GOLD-PPO", "start": "2026-01-01", "end": null},
       {"kind": "dental", "plan_id": "DENTAL-PPO", "start": "2026-01-01", "end": null},
       {"kind": "vision", "plan_id": "VISION-PLUS", "start": "2026-01-01", "end": null}
-    ],
-    "deductible_total": 2000.0,
-    "deductible_met": 1150.0
+    ]
   },
   {
     "member_id": "M124",
@@ -24,8 +22,6 @@
       {"kind": "dental", "plan_id": "DENTAL-PPO", "start": "2026-01-01", "end": null},
       {"kind": "vision", "plan_id": "VISION-PLUS", "start": "2026-01-01", "end": "2026-08-31"}
     ],
-    "deductible_total": 2000.0,
-    "deductible_met": 300.0,
     "shares_claims_with_subscriber": true
   },
   {
@@ -37,9 +33,7 @@
     "coverages": [
       {"kind": "medical", "plan_id": "GOLD-PPO", "start": "2026-01-01", "end": null},
       {"kind": "dental", "plan_id": "DENTAL-PPO", "start": "2026-01-01", "end": null}
-    ],
-    "deductible_total": 2000.0,
-    "deductible_met": 0.0
+    ]
   },
   {
     "member_id": "M126",
@@ -51,9 +45,7 @@
       {"kind": "medical", "plan_id": "GOLD-PPO", "start": "2026-01-01", "end": null},
       {"kind": "dental", "plan_id": "DENTAL-PPO", "start": "2026-01-01", "end": null},
       {"kind": "vision", "plan_id": "VISION-PLUS", "start": "2026-01-01", "end": null}
-    ],
-    "deductible_total": 2000.0,
-    "deductible_met": 250.0
+    ]
   },
   {
     "member_id": "M456",
@@ -65,8 +57,6 @@
       {"kind": "medical", "plan_id": "SILVER-HMO", "start": "2026-01-01", "end": "2026-12-31"},
       {"kind": "medical", "plan_id": "GOLD-PPO", "start": "2027-01-01", "end": null},
       {"kind": "dental", "plan_id": "DENTAL-PPO", "start": "2026-01-01", "end": null}
-    ],
-    "deductible_total": 3500.0,
-    "deductible_met": 400.0
+    ]
   }
 ]

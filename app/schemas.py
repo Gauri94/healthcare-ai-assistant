@@ -102,10 +102,26 @@ class ChatResponse(BaseModel):
 # Even if a tool accidentally returned extra internal data, it wouldn't leak to
 # the client. Another layer of data minimization.
 
-class DeductibleOut(BaseModel):
-    deductible_total: float
-    deductible_met: float
+class LimitProgress(BaseModel):
+    limit: float
+    met: float
     remaining: float
+
+
+class LimitStatus(BaseModel):
+    """One limit (deductible or OOP max) for the person and, on family coverage, the family."""
+    individual: LimitProgress
+    family: LimitProgress | None   # None = individual coverage (Ben)
+    remaining: float               # what's really left: the smaller of the two
+
+
+class DeductibleOut(BaseModel):
+    # M12 step 5: nested models, so /docs shows the whole shape and FastAPI filters
+    # every level (an extra key inside "deductible" would be dropped too).
+    plan_id: str
+    plan_year: int
+    deductible: LimitStatus
+    out_of_pocket: LimitStatus
 
 
 class ClaimOut(BaseModel):

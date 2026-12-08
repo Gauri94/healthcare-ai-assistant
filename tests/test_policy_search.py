@@ -45,6 +45,9 @@ def test_every_document_on_disk_is_covered_by_the_test_above():
 def test_each_member_searches_their_own_plans_plus_shared_documents():
     assert documents_for_member(ASHA) == ("GOLD-PPO", "DENTAL-PPO", "VISION-PLUS", "FAQ", "PROGRAMS")
     assert documents_for_member(BEN) == ("SILVER-HMO", "DENTAL-PPO", "FAQ", "PROGRAMS")  # no vision plan
+    # M12 step 2: enrollment is PER PERSON. Arjun is on Asha's family plan but not on
+    # its vision plan, so Arjun's searches leave VISION-PLUS out.
+    assert documents_for_member("M125") == ("GOLD-PPO", "DENTAL-PPO", "FAQ", "PROGRAMS")
 
 
 # SECURITY: the most important property. A wrong-plan answer ("yes, IVF is
@@ -268,7 +271,8 @@ def test_warm_up_builds_one_index_per_members_set_of_documents():
     _index.cache_clear()
     warm_up()
     # PYTHON: lru_cache's cache_info().currsize = how many results are stored.
-    # 2 members with different documents -> 2 sets of vectors and 2 BM25 indexes.
+    # 5 members, but only 3 different sets of documents (Asha, Ravi and Meera share
+    # one; Arjun has no vision plan; Ben) -> 3 sets of vectors and 3 BM25 indexes.
     expected = len({documents_for_member(m) for m in data.MEMBERS})
-    assert _vectors.cache_info().currsize == expected == 2
+    assert _vectors.cache_info().currsize == expected == 3
     assert _index.cache_info().currsize == expected

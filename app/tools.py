@@ -123,6 +123,55 @@ async def check_coverage(member_id: str, cpt_code: str) -> dict:
 
 
 # =============================================================================
+# Enrollment: who is covered, on which plans (M12 step 2)
+# =============================================================================
+def _plans(member: data.Member) -> dict[str, str | None]:
+    return {"medical": member.plan_id, "dental": member.dental_plan_id,
+            "vision": member.vision_plan_id}  # None = not enrolled in that kind of plan
+
+
+async def get_my_coverage(member_id: str) -> dict:
+    """Which plans the logged-in member is enrolled in; for the subscriber, the family too.
+
+    CONCEPT (ENROLLMENT vs HEALTH DATA): WHO is on the plan is the SUBSCRIBER's
+    business: they enrolled everyone and usually pay for it. So the subscriber sees
+    each family member's name, relationship and plans. A dependent sees their own
+    coverage and the subscriber's name (it's printed on their ID card too), but not
+    the rest of the family. Claims and other HEALTH data are a separate, stricter
+    question (an adult child's claims are private even from the subscriber): step 3.
+
+    Real output for Asha (M123), the subscriber:
+      {"relationship": "self", "subscriber_name": "Asha Rao",
+       "plans": {"medical": "GOLD-PPO", "dental": "DENTAL-PPO", "vision": "VISION-PLUS"},
+       "family": [
+         {"name": "Ravi Rao",  "relationship": "spouse", "plans": {... all three ...}},
+         {"name": "Arjun Rao", "relationship": "child",
+          "plans": {"medical": "GOLD-PPO", "dental": "DENTAL-PPO", "vision": None}},
+         {"name": "Meera Rao", "relationship": "child", "plans": {... all three ...}}]}
+    For Ravi (M124), a dependent: relationship "spouse", subscriber_name "Asha Rao",
+    Ravi's own plans, NO "family", and a "note" saying why, so the model can explain
+    instead of guessing.
+    DATA MINIMIZATION: no member IDs and no deductibles for the others. "Who's on
+    my plan?" needs names, relationships and plans, nothing more.
+    """
+    await simulate_latency(0.5)
+    member = data.MEMBERS.get(member_id)
+    if member is None:
+        raise ToolError("Member not found.")
+
+    family = data.family_of(member_id)  # subscriber first
+    result: dict = {"relationship": member.relationship,
+                    "subscriber_name": family[0].name,
+                    "plans": _plans(member)}
+    if member.relationship == "self":
+        result["family"] = [{"name": m.name, "relationship": m.relationship, "plans": _plans(m)}
+                            for m in family[1:]]  # Ben: [] (no dependents)
+    else:
+        result["note"] = "Only the subscriber can see who else is covered on this plan."
+    return result
+
+
+# =============================================================================
 # Plan document search (M8 step 5c): RAG as a tool
 # =============================================================================
 # CONCEPT (AGENTIC RAG vs a RAG PIPELINE): there are two ways to add retrieval to

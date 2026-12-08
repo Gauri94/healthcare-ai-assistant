@@ -91,6 +91,7 @@ Rules:
 coverage, and never answer plan questions from general knowledge: every plan is different.
 - Which tool:
   - The member's own claims or deductible: get_claim_status, get_deductible.
+  - Which plans the member is enrolled in, or who is covered on the plan: get_my_coverage.
   - A procedure with a CPT code the member gave or confirmed: check_coverage.
   - Any other question about what the plan covers, what it costs or how it works \
 ("Is IVF covered?", "How do I add my newborn?"): search_plan_documents. Don't ask for a \

@@ -1,6 +1,8 @@
 [
   {
     "member_id": "M123",
+    "subscriber_id": "S100",
+    "relationship": "self",
     "name": "Asha Rao",
     "plan_id": "GOLD-PPO",
     "dental_plan_id": "DENTAL-PPO",
@@ -9,7 +11,42 @@
     "deductible_met": 1150.0
   },
   {
+    "member_id": "M124",
+    "subscriber_id": "S100",
+    "relationship": "spouse",
+    "name": "Ravi Rao",
+    "plan_id": "GOLD-PPO",
+    "dental_plan_id": "DENTAL-PPO",
+    "vision_plan_id": "VISION-PLUS",
+    "deductible_total": 2000.0,
+    "deductible_met": 300.0
+  },
+  {
+    "member_id": "M125",
+    "subscriber_id": "S100",
+    "relationship": "child",
+    "name": "Arjun Rao",
+    "plan_id": "GOLD-PPO",
+    "dental_plan_id": "DENTAL-PPO",
+    "vision_plan_id": null,
+    "deductible_total": 2000.0,
+    "deductible_met": 0.0
+  },
+  {
+    "member_id": "M126",
+    "subscriber_id": "S100",
+    "relationship": "child",
+    "name": "Meera Rao",
+    "plan_id": "GOLD-PPO",
+    "dental_plan_id": "DENTAL-PPO",
+    "vision_plan_id": "VISION-PLUS",
+    "deductible_total": 2000.0,
+    "deductible_met": 250.0
+  },
+  {
     "member_id": "M456",
+    "subscriber_id": "S200",
+    "relationship": "self",
     "name": "Ben Ortiz",
     "plan_id": "SILVER-HMO",
     "dental_plan_id": "DENTAL-PPO",

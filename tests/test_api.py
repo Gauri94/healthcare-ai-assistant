@@ -10,6 +10,8 @@ import logging
 import pytest
 from fastapi.testclient import TestClient
 
+from app import data
+from app.auth import FAKE_TOKENS
 from app.main import app
 from tests.conftest import ASHA, BEN, text_reply, tool_reply
 
@@ -35,6 +37,16 @@ def test_requests_without_a_valid_token_get_401(client, headers):
 def test_each_member_sees_only_their_own_data(client):
     assert client.get("/me/deductible", headers=ASHA).json()["remaining"] == 850.0
     assert client.get("/me/deductible", headers=BEN).json()["remaining"] == 3100.0
+    # M12 step 2: Ravi, on Asha's plan, logs in with their own token and gets their OWN deductible
+    # (2000 - 300), not the subscriber's.
+    ravi = {"Authorization": "Bearer token-ravi"}
+    assert client.get("/me/deductible", headers=ravi).json()["remaining"] == 1700.0
+
+
+def test_every_login_token_belongs_to_a_real_member():
+    # A token pointing at a member who isn't in members.json would log someone in
+    # as nobody. Checked here because auth.py and the data file live apart.
+    assert set(FAKE_TOKENS.values()) <= set(data.MEMBERS)
 
 
 # ---- Authorization: IDOR ----

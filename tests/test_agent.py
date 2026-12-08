@@ -68,6 +68,22 @@ async def test_malformed_tool_calls_become_errors_the_model_can_read(engine, fak
     assert result.reply == "Sorry, something went wrong."
 
 
+async def test_dependent_cannot_see_the_family_by_smuggling_the_subscribers_id(engine, fake_llm):
+    # M12 step 2. Ravi (a dependent) asks who's on the plan; a fooled model adds Asha's
+    # member_id to get the subscriber's view (the whole family).
+    fake_llm.script = [
+        tool_reply(("get_my_coverage", {"member_id": "M123"})),
+        text_reply("You're covered as a spouse on Asha Rao's plan."),
+    ]
+    result = await ask(engine, "M124", "Who is on my plan?")
+
+    call = result.tool_calls[0]
+    assert (call.name, call.ok, call.args) == ("get_my_coverage", True, {})  # the extra arg was dropped
+    sent_back = fake_llm.tool_results_sent(call_index=1)[0]
+    assert sent_back["relationship"] == "spouse" and "family" not in sent_back
+    assert "Meera" not in str(fake_llm.requests)
+
+
 # =============================================================================
 # Plan document search as a tool (M8 step 5c)
 # =============================================================================

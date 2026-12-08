@@ -55,7 +55,8 @@ app = FastAPI(
     title="Healthcare AI Assistant",
     version="0.3.0",
     description="Member-facing health plan assistant (synthetic data only). "
-                "Click **Authorize** and paste `token-asha` or `token-ben` to log in.",
+                "Click **Authorize** and paste a token to log in: `token-asha` (subscriber), "
+                "`token-ravi` or `token-arjun` (Asha's dependents) or `token-ben`.",
 )
 
 

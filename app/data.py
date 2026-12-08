@@ -50,7 +50,7 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "payer"
 #   extra="forbid"  an unknown field is an ERROR, not silently ignored. Without it, a
 #                   typo like "vison_plan_id": "VISION-PLUS" would be dropped, and
 #                   vision_plan_id would default to None: Asha would silently LOSE
-#                   her vision plan (no error, just wrong answers).
+#                   the vision plan (no error, just wrong answers).
 #   strict=True     no type guessing: the string "2000" is rejected for a number
 #                   (a JSON number 2000 is still fine for a float). In a data file, a
 #                   quoted number is a bug at the source, not something to fix up.
@@ -65,15 +65,31 @@ class Member(BaseModel):
     model_config = _STRICT
 
     member_id: str = Field(pattern=r"^M\d{3}$")  # e.g. "M123"
+    # CONCEPT (healthcare domain, M12 step 2): the SUBSCRIBER holds the coverage,
+    # usually the employee. DEPENDENTS (a spouse, children up to 26) are covered
+    # under the subscriber's plan. Everyone has their OWN member_id; the shared
+    # subscriber_id links a family. (Same as the FAQ section "What is the difference
+    # between a subscriber and a dependent?") Our families:
+    #   S100: Asha (self), Ravi (spouse), Arjun (child), Meera (child)
+    #   S200: Ben (self), alone ("employee only" coverage)
+    # Real enrollment files (the X12 834 standard) use numeric relationship codes;
+    # plain words are clearer here.
+    subscriber_id: str = Field(pattern=r"^S\d{3}$")  # e.g. "S100"
+    relationship: Literal["self", "spouse", "child"]  # to the subscriber; "self" = IS the subscriber
     name: str = Field(min_length=1)
     # CONCEPT (healthcare domain): medical, dental and vision are usually SEPARATE
     # plans, each with its own rules, deductible and ID card. plan_id is the medical
-    # plan. Ben has no vision plan (null), so he must never get vision answers.
+    # plan. Ben has no vision plan (null), so Ben must never get vision answers.
+    # ENROLLMENT IS PER PERSON: Arjun is on the family's medical and dental plans,
+    # but not vision. A dependent can be on FEWER of the subscriber's plans, never on
+    # a plan the subscriber doesn't have (checked in _check_families below).
     plan_id: str
     dental_plan_id: str | None = None
     vision_plan_id: str | None = None
     # CONCEPT (healthcare domain): the DEDUCTIBLE is what the member pays each year
     # before the plan starts sharing costs. "met" = already paid this year.
+    # Per PERSON on our plans ("The annual deductible is $2,000 per person", GOLD-PPO),
+    # so each of Asha's family has their own $2,000. Family totals come in step 5.
     deductible_total: float = Field(ge=0)
     deductible_met: float = Field(ge=0)
 
@@ -208,8 +224,51 @@ def load_payer_data(directory: Path = DATA_DIR) -> PayerData:
         if claim.member_id not in members:
             raise DataFileError(f"{claims_file}: claim {claim.claim_id} belongs to "
                                 f"unknown member {claim.member_id!r}")
+    _check_families(members, members_file)
 
     return PayerData(members=members, claims=claims, coverage=coverage)
+
+
+def _check_families(members: dict[str, Member], path: Path) -> None:
+    """M12 step 2: rules about a FAMILY, which no single record can check.
+
+    For each subscriber_id:
+      - exactly one "self" (the subscriber). None = nobody holds the coverage;
+        two = whose plan is it?
+      - at most one "spouse".
+      - each dependent is on the subscriber's medical plan, and on their dental and
+        vision plans or none. Dependents are covered UNDER the subscriber's plans,
+        so Ravi on SILVER-HMO while Asha is on GOLD-PPO is a data error.
+    """
+    # PYTHON: group the members by subscriber_id: {"S100": [Asha, Ravi, ...], "S200": [Ben]}.
+    # setdefault(key, []) returns the list for that key, creating it the first time.
+    families: dict[str, list[Member]] = {}
+    for member in members.values():
+        families.setdefault(member.subscriber_id, []).append(member)
+
+    for subscriber_id, family in families.items():
+        selves = [m for m in family if m.relationship == "self"]
+        if len(selves) != 1:
+            raise DataFileError(f"{path}: family {subscriber_id} has {len(selves)} members with "
+                                f"relationship 'self' (it needs exactly 1, the subscriber)")
+        if sum(m.relationship == "spouse" for m in family) > 1:
+            raise DataFileError(f"{path}: family {subscriber_id} has more than one spouse")
+
+        subscriber = selves[0]
+        for dependent in family:
+            if dependent is subscriber:
+                continue
+            if dependent.plan_id != subscriber.plan_id:
+                raise DataFileError(
+                    f"{path}: {dependent.member_id} is on medical plan {dependent.plan_id!r}, "
+                    f"but subscriber {subscriber.member_id} is on {subscriber.plan_id!r}")
+            for kind in ("dental_plan_id", "vision_plan_id"):
+                # PYTHON: getattr(obj, "name") reads an attribute whose name is in a string.
+                plan = getattr(dependent, kind)
+                if plan is not None and plan != getattr(subscriber, kind):
+                    raise DataFileError(
+                        f"{path}: {dependent.member_id} has {kind}={plan!r}, which subscriber "
+                        f"{subscriber.member_id} doesn't have")
 
 
 # Loaded ONCE, when this module is first imported (the server's startup, since
@@ -223,3 +282,15 @@ _DATA = load_payer_data()
 MEMBERS = _DATA.members
 CLAIMS = _DATA.claims
 COVERAGE = _DATA.coverage
+
+
+def family_of(member_id: str) -> list[Member]:
+    """Everyone covered under the same subscriber as this member, subscriber first.
+
+    family_of("M124") (Ravi) -> [Asha, Ravi, Arjun, Meera];  family_of("M456") -> [Ben].
+    """
+    subscriber_id = MEMBERS[member_id].subscriber_id
+    family = [m for m in MEMBERS.values() if m.subscriber_id == subscriber_id]
+    # PYTHON: sort with a key; False sorts before True, so "self" comes first, and
+    # sorted() keeps the file order for the rest (it's a STABLE sort).
+    return sorted(family, key=lambda m: m.relationship != "self")

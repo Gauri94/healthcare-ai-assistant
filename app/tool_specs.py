@@ -17,7 +17,7 @@ from typing import Any
 
 from app.tools import (
     MAX_QUERY_CHARS, ToolError, check_coverage, get_claim_status, get_deductible,
-    search_plan_documents,
+    get_my_coverage, search_plan_documents,
 )
 
 # OpenAI-style tool format (used by OpenRouter and most providers).
@@ -70,6 +70,21 @@ TOOL_SPECS: list[dict[str, Any]] = [
             },
         },
     },
+    # M12 step 2. ENROLLMENT ("which plans, who's on it"), not BENEFITS ("what does the
+    # plan cover"): the description draws that line so the model doesn't confuse it
+    # with search_plan_documents.
+    {
+        "type": "function",
+        "function": {
+            "name": "get_my_coverage",
+            "description": "Get which plans (medical, dental, vision) the logged-in member is "
+                           "enrolled in, whether they are the subscriber or a dependent, and, for "
+                           "the subscriber, who else is covered and on which plans. Use it for "
+                           "'Who is on my plan?', 'Do I have dental?' or 'Is my son on our vision "
+                           "plan?'. Not for what a plan covers or costs (use search_plan_documents).",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
     # M8 step 5c. The description does the ROUTING: it says when to use this tool
     # instead of check_coverage (no CPT code) or the member's own numbers (claims,
     # deductible). Same rule as the system prompt: descriptions are prompts.
@@ -107,6 +122,7 @@ _TOOL_FUNCTIONS: dict[str, Callable[..., Awaitable[dict]]] = {
     "get_deductible": get_deductible,
     "get_claim_status": get_claim_status,
     "check_coverage": check_coverage,
+    "get_my_coverage": get_my_coverage,
     "search_plan_documents": search_plan_documents,
 }
 

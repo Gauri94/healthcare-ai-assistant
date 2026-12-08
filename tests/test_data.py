@@ -21,7 +21,7 @@ FILES = ("members.json", "claims.json", "coverage.json")
 
 def test_real_files_load_into_typed_records():
     loaded = load_payer_data()
-    assert (len(loaded.members), len(loaded.claims), len(loaded.coverage)) == (2, 3, 3)
+    assert (len(loaded.members), len(loaded.claims), len(loaded.coverage)) == (5, 3, 3)
     assert loaded.members["M123"].vision_plan_id == "VISION-PLUS"
     assert loaded.members["M456"].vision_plan_id is None      # Ben: no vision plan
     assert loaded.claims["C-1002"].member_owes is None        # pending: not decided yet
@@ -32,6 +32,16 @@ def test_records_are_read_only():
     # frozen=True: a tool can't change member data by accident.
     with pytest.raises(ValidationError, match="frozen"):
         data.MEMBERS["M123"].deductible_met = 0.0  # type: ignore[misc]
+
+
+def test_family_of_lists_the_subscriber_first_from_any_family_member():
+    # M12 step 2. Asked from Ravi (a dependent), the subscriber still comes first.
+    assert [m.name for m in data.family_of("M124")] == ["Asha Rao", "Ravi Rao", "Arjun Rao", "Meera Rao"]
+    assert [m.name for m in data.family_of("M456")] == ["Ben Ortiz"]
+
+
+# Record positions in members.json, used by the broken-file cases below.
+ASHA, RAVI, ARJUN, MEERA, BEN = range(5)
 
 
 def _copy_and_break(tmp_path, file: str, change: Callable[[list[dict]], object]):
@@ -62,6 +72,26 @@ def _copy_and_break(tmp_path, file: str, change: Callable[[list[dict]], object])
     # silently replace the first; see _index in app/data.py.)
     ("members.json", lambda r: r.append({**r[0], "name": "Someone Else"}),
      ["duplicate key 'M123'"]),
+    # ---- M12 step 2: family rules (across records) ----
+    ("members.json", lambda r: r[RAVI].update(relationship="self"),
+     ["family S100 has 2 members with relationship 'self'"]),
+    ("members.json", lambda r: r[BEN].update(relationship="child"),
+     ["family S200 has 0 members with relationship 'self'"]),
+    ("members.json", lambda r: r[ARJUN].update(relationship="spouse"),
+     ["family S100 has more than one spouse"]),
+    ("members.json", lambda r: r[RAVI].update(relationship="husband"),
+     [f"{RAVI}.relationship", "Input should be 'self', 'spouse' or 'child'"]),
+    ("members.json", lambda r: r[RAVI].update(subscriber_id="100"),
+     [f"{RAVI}.subscriber_id", "String should match pattern"]),
+    # A dependent is covered UNDER the subscriber's plans: same medical plan...
+    ("members.json", lambda r: r[RAVI].update(plan_id="SILVER-HMO"),
+     ["M124 is on medical plan 'SILVER-HMO', but subscriber M123 is on 'GOLD-PPO'"]),
+    # ...and no dental or vision plan the subscriber doesn't have.
+    ("members.json", lambda r: r[ARJUN].update(dental_plan_id="DENTAL-HMO"),
+     ["M125 has dental_plan_id='DENTAL-HMO', which subscriber M123 doesn't have"]),
+    # Meera moved into Ben's family (SILVER-HMO), still with VISION-PLUS: Ben has no vision plan.
+    ("members.json", lambda r: r[MEERA].update(subscriber_id="S200", plan_id="SILVER-HMO"),
+     ["M126 has vision_plan_id='VISION-PLUS', which subscriber M456 doesn't have"]),
     ("claims.json", lambda r: r[0].update(status="approved"),
      ["0.status", "Input should be 'paid', 'pending' or 'denied'"]),
     ("claims.json", lambda r: r[1].update(member_owes=100.0),  # C-1002 is pending

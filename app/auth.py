@@ -18,8 +18,14 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 # token -> member_id. Stand-in for a real identity provider.
 FAKE_TOKENS = {
-    "token-asha": "M123",
-    "token-ben": "M456",
+    "token-asha": "M123",   # subscriber, family S100
+    "token-ben": "M456",    # subscriber, family S200 (no dependents)
+    # M12 step 2: ADULT dependents have their own login, as they do with real plans.
+    # They see their OWN data; being on Asha's plan doesn't let them see hers.
+    "token-ravi": "M124",   # Asha's spouse
+    "token-arjun": "M125",  # Asha's adult child (no vision plan)
+    # Meera (M126), a minor child, has no login: plans usually don't give young
+    # children their own account. What the subscriber may see for a minor is step 3.
 }
 
 # CONCEPT (HTTP): clients send   Authorization: Bearer <token>   in the request

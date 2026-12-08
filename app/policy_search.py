@@ -809,7 +809,8 @@ def warm_up() -> None:
       - FAIL FAST: if the model can't load (say, the first run has no internet to
         download it), the server refuses to start, instead of failing on a member's
         question.
-    Here that means one index per member's set of documents: 2 sets for 2 members.
+    Here that means one index per member's set of documents: 3 sets for 5 members
+    (Asha, Ravi and Meera share one set; Arjun's has no vision plan; Ben's).
     (A real system with thousands of members would share one index for all of them
     and filter by document at query time; see the note above _index.)
     """

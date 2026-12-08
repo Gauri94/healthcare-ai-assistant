@@ -15,8 +15,8 @@ import pytest
 
 from app.tool_specs import TOOL_SPECS, parse_tool_call
 from app.tools import (
-    MAX_QUERY_CHARS, ToolError, check_coverage, get_claim_status, get_deductible, run_tool,
-    search_plan_documents,
+    MAX_QUERY_CHARS, ToolError, check_coverage, get_claim_status, get_deductible,
+    get_my_coverage, run_tool, search_plan_documents,
 )
 
 
@@ -63,6 +63,43 @@ async def test_other_members_claim_and_missing_claim_give_identical_errors():
         await get_claim_status("M123", "C-9999")
     assert str(someone_elses.value).replace("C-2001", "X") == str(nonexistent.value).replace("C-9999", "X")
     assert someone_elses.value.status_code == nonexistent.value.status_code == 404
+
+
+# ---- get_my_coverage: enrollment (M12 step 2) ----
+
+ALL_THREE = {"medical": "GOLD-PPO", "dental": "DENTAL-PPO", "vision": "VISION-PLUS"}
+
+
+async def test_subscriber_sees_who_is_on_the_plan_and_on_which_plans():
+    result = await get_my_coverage("M123")  # Asha, the subscriber
+    assert (result["relationship"], result["subscriber_name"], result["plans"]) == ("self", "Asha Rao", ALL_THREE)
+    assert result["family"] == [
+        {"name": "Ravi Rao", "relationship": "spouse", "plans": ALL_THREE},
+        {"name": "Arjun Rao", "relationship": "child",
+         "plans": {"medical": "GOLD-PPO", "dental": "DENTAL-PPO", "vision": None}},  # not on vision
+        {"name": "Meera Rao", "relationship": "child", "plans": ALL_THREE},
+    ]
+    # DATA MINIMIZATION: no member IDs, no deductibles for the family.
+    assert "M124" not in str(result) and "deductible" not in str(result)
+
+
+async def test_dependent_sees_their_own_coverage_but_not_the_family():
+    result = await get_my_coverage("M124")  # Ravi, Asha's spouse
+    assert (result["relationship"], result["subscriber_name"], result["plans"]) == ("spouse", "Asha Rao", ALL_THREE)
+    assert "family" not in result
+    assert "Only the subscriber" in result["note"]   # so the model can explain why
+    assert "Arjun" not in str(result) and "Meera" not in str(result)
+
+
+async def test_subscriber_without_dependents_has_an_empty_family():
+    result = await get_my_coverage("M456")  # Ben
+    assert result["plans"] == {"medical": "SILVER-HMO", "dental": "DENTAL-PPO", "vision": None}
+    assert result["family"] == []
+
+
+async def test_coverage_for_an_unknown_member_is_a_tool_error():
+    with pytest.raises(ToolError, match="Member not found"):
+        await get_my_coverage("M999")
 
 
 # ---- search_plan_documents (M8 step 5c) ----

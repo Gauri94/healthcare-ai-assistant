@@ -36,6 +36,7 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 | `app/config.py`, `app/budget.py` | Settings from `.env`; daily spend cap |
 | `app/tools.py` | Async tools with authorization inside each tool, plus `run_tool` timeouts |
 | `app/data.py` | Loads and validates the payer data (Pydantic models, fail fast at startup) |
+| `app/access.py` | Who may see whose claims: relationship, age on a given date, permission on file |
 | `scripts/try_tools.py` | Async demos: `gather`, timeouts, partial failure, the blocking trap |
 | `scripts/show_graph.py` | Prints the LangGraph agent as a Mermaid diagram |
 | `scripts/eval_emergency_rules.py` | Confusion matrix, recall and precision of the emergency rules on labeled data |
@@ -101,7 +102,7 @@ Known limitations:
 | M5 | Test suite | Async tests, fake LLM, security, guardrail and concurrency tests | Done |
 | M6 | Emergency detector | Rules + classifier, threshold tuned for a recall target, fixed safety reply | Done: two-level safety layer, recall 43% → 98% (cross-validated) |
 | M8 | Policy RAG | Hybrid search (BM25 + embeddings), citations checked in code, abstention | Done: on 35 labeled questions, recall@3 went 0.57 (BM25) → 0.69 (stopwords removed) → 0.94 (embeddings) → 0.97 (hybrid, weighted score fusion; RRF measured lower at 0.91); members' own words 0.25 → 0.95. Abstention: off-topic questions get no results (6 of 6 caught, 0 of 35 real questions blocked); near-miss questions are left to the LLM. Search is an agent tool (`search_plan_documents`) with a grounded prompt; every [source_id] citation is verified in code against the sections the model was sent (unverified ones removed and counted), and the API returns the verified sources. Reranker skipped: recall@3 is 0.97, so at most 1 question of headroom |
-| M12 | Health plan domain | Subscriber and dependents, minor vs adult claim privacy, coverage types and eligibility, accumulators (individual and family), ID card request with confirmation, member data in JSON | In progress: member, claims and coverage data in JSON, validated at startup (bad files refused with the file and field named); families: a subscriber with dependents, each with their own login and enrollment, and `get_my_coverage` (only the subscriber sees the family) |
+| M12 | Health plan domain | Subscriber and dependents, minor vs adult claim privacy, coverage types and eligibility, accumulators (individual and family), ID card request with confirmation, member data in JSON | In progress: member, claims and coverage data in JSON, validated at startup (bad files refused with the file and field named); families: a subscriber with dependents, each with their own login and enrollment, and `get_my_coverage` (only the subscriber sees the family); claim privacy by relationship and age (the subscriber sees a dependent's claims under 18, or an adult dependent's with written permission), one rule for every path, tested on a pinned date |
 | M10 | Evals and CI gate | Golden set (about 50 cases to start), LLM-judge rubric, GitHub Actions blocks regressions | |
 | M11 | Deploy | Docker, hosted demo, rate limiting | |
 

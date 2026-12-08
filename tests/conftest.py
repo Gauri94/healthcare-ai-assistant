@@ -23,12 +23,13 @@ automatically afterwards, so tests can't leak changes into each other.
 import copy
 import json
 from collections.abc import Callable
+from datetime import date
 from functools import lru_cache
 
 import pytest
 from openai.types.chat import ChatCompletion
 
-from app import budget, config, graph_agent, llm_agent, tools
+from app import access, budget, config, graph_agent, llm_agent, tools
 
 ASHA = {"Authorization": "Bearer token-asha"}  # member M123
 BEN = {"Authorization": "Bearer token-ben"}    # member M456
@@ -122,6 +123,10 @@ def isolated_app(monkeypatch):
     async def no_latency(seconds: float) -> None:
         return None
     monkeypatch.setattr(tools, "simulate_latency", no_latency)
+
+    # M12 step 3: a FIXED "today" for age checks (app/access.py), so the tests don't
+    # change result on a birthday. On 2026-12-08 Meera is 12 and Arjun is 20.
+    monkeypatch.setattr(access, "today", lambda: date(2026, 12, 8))
 
     # Fresh spend total and fresh LangGraph memory for every test.
     monkeypatch.setattr(budget.tracker, "_spent_usd", 0.0)

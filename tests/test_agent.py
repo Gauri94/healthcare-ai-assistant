@@ -68,6 +68,19 @@ async def test_malformed_tool_calls_become_errors_the_model_can_read(engine, fak
     assert result.reply == "Sorry, something went wrong."
 
 
+async def test_adult_dependents_claim_never_reaches_the_model_for_the_subscriber(engine, fake_llm):
+    # M12 step 3. Asha asks about Arjun's claim (Arjun is 20, no permission on file).
+    fake_llm.script = [
+        tool_reply(("get_claim_status", {"claim_id": "C-1004"})),
+        text_reply("I couldn't find that claim. Adult dependents' claims are private."),
+    ]
+    result = await ask(engine, "M123", "What's the status of claim C-1004?")
+
+    assert [(c.name, c.ok) for c in result.tool_calls] == [("get_claim_status", False)]
+    assert fake_llm.tool_results_sent(call_index=1) == [{"error": "No claim C-1004 found on your account."}]
+    assert "Urgent care" not in str(fake_llm.requests)  # none of Arjun's claim leaked
+
+
 async def test_dependent_cannot_see_the_family_by_smuggling_the_subscribers_id(engine, fake_llm):
     # M12 step 2. Ravi (a dependent) asks who's on the plan; a fooled model adds Asha's
     # member_id to get the subscriber's view (the whole family).

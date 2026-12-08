@@ -21,7 +21,7 @@ FILES = ("members.json", "claims.json", "coverage.json")
 
 def test_real_files_load_into_typed_records():
     loaded = load_payer_data()
-    assert (len(loaded.members), len(loaded.claims), len(loaded.coverage)) == (5, 3, 3)
+    assert (len(loaded.members), len(loaded.claims), len(loaded.coverage)) == (5, 6, 3)
     assert loaded.members["M123"].vision_plan_id == "VISION-PLUS"
     assert loaded.members["M456"].vision_plan_id is None      # Ben: no vision plan
     assert loaded.claims["C-1002"].member_owes is None        # pending: not decided yet
@@ -58,7 +58,7 @@ def _copy_and_break(tmp_path, file: str, change: Callable[[list[dict]], object])
 # dict.update / dict.pop / list.append all work inside a lambda (assignment doesn't).
 @pytest.mark.parametrize("file, change, expected", [
     # A typo in an OPTIONAL field: without extra="forbid", Asha would silently lose
-    # her vision plan (vision_plan_id would default to None).
+    # the vision plan (vision_plan_id would default to None).
     ("members.json", lambda r: r[0].update(vison_plan_id=r[0].pop("vision_plan_id")),
      ["0.vison_plan_id", "Extra inputs are not permitted"]),
     # A quoted number: rejected by strict=True.
@@ -68,6 +68,14 @@ def _copy_and_break(tmp_path, file: str, change: Callable[[list[dict]], object])
      ["deductible_met (2500.0) is more than deductible_total (2000.0)"]),
     ("members.json", lambda r: r[0].update(member_id="123"),
      ["0.member_id", "String should match pattern"]),
+    # ---- M12 step 3: birth date and permission ----
+    # An ambiguous date (10 May or 5 October?) is refused: only YYYY-MM-DD.
+    ("members.json", lambda r: r[MEERA].update(date_of_birth="10/05/2014"),
+     [f"{MEERA}.date_of_birth", "Input should be a valid date in the format YYYY-MM-DD"]),
+    ("members.json", lambda r: r[MEERA].pop("date_of_birth"),
+     [f"{MEERA}.date_of_birth", "Field required"]),
+    ("members.json", lambda r: r[ARJUN].update(shares_claims_with_subscriber="yes"),
+     [f"{ARJUN}.shares_claims_with_subscriber", "Input should be a valid boolean"]),
     # Two records with one ID. (In a JSON object keyed by ID, the second would
     # silently replace the first; see _index in app/data.py.)
     ("members.json", lambda r: r.append({**r[0], "name": "Someone Else"}),

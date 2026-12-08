@@ -16,6 +16,30 @@
     "member_owes": null
   },
   {
+    "claim_id": "C-1003",
+    "member_id": "M124",
+    "service": "Dental cleaning",
+    "status": "paid",
+    "billed": 120.0,
+    "member_owes": 0.0
+  },
+  {
+    "claim_id": "C-1004",
+    "member_id": "M125",
+    "service": "Urgent care visit",
+    "status": "paid",
+    "billed": 220.0,
+    "member_owes": 75.0
+  },
+  {
+    "claim_id": "C-1005",
+    "member_id": "M126",
+    "service": "Pediatric well visit",
+    "status": "paid",
+    "billed": 180.0,
+    "member_owes": 0.0
+  },
+  {
     "claim_id": "C-2001",
     "member_id": "M456",
     "service": "Office visit",

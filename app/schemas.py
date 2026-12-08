@@ -114,6 +114,9 @@ class ClaimOut(BaseModel):
     status: str
     billed: float
     member_owes: float | None  # None while the claim is still pending
+    # M12 step 3: set only for a FAMILY member's claim (whose claim it is). Without
+    # this field, response_model would silently drop it from the endpoint's output.
+    patient: str | None = None
 
 
 class CoverageOut(BaseModel):

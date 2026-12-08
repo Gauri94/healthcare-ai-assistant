@@ -38,8 +38,11 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "get_claim_status",
-            "description": "Look up one of the logged-in member's claims by claim ID: service, status "
-                           "(paid, pending, denied), amount billed and what the member owes.",
+            "description": "Look up a claim by claim ID: service, status (paid, pending, denied), "
+                           "amount billed and what is owed. Works for the logged-in member's own "
+                           "claims and, for the subscriber, a dependent's claims they may see "
+                           "(children under 18, or adult dependents who gave written permission); "
+                           "for those, 'patient' names whose claim it is.",
             "parameters": {
                 "type": "object",
                 "properties": {

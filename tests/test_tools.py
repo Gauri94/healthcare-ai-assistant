@@ -10,9 +10,11 @@ them on an event loop (asyncio_mode = "auto" in pyproject.toml).
 """
 
 import asyncio
+from datetime import date
 
 import pytest
 
+from app import access
 from app.tool_specs import TOOL_SPECS, parse_tool_call
 from app.tools import (
     MAX_QUERY_CHARS, ToolError, check_coverage, get_claim_status, get_deductible,
@@ -63,6 +65,45 @@ async def test_other_members_claim_and_missing_claim_give_identical_errors():
         await get_claim_status("M123", "C-9999")
     assert str(someone_elses.value).replace("C-2001", "X") == str(nonexistent.value).replace("C-9999", "X")
     assert someone_elses.value.status_code == nonexistent.value.status_code == 404
+
+
+# ---- Family claims (M12 step 3). conftest pins today to 2026-12-08. ----
+
+async def test_subscriber_sees_a_minor_dependents_claim_with_whose_it_is():
+    result = await get_claim_status("M123", "C-1005")  # Asha -> Meera's (12) claim
+    assert result == {"claim_id": "C-1005", "service": "Pediatric well visit", "status": "paid",
+                      "billed": 180.0, "member_owes": 0.0, "patient": "Meera Rao"}
+
+
+async def test_subscriber_sees_an_adult_dependents_claim_only_with_permission():
+    ravi = await get_claim_status("M123", "C-1003")  # Ravi (47) gave permission
+    assert ravi["patient"] == "Ravi Rao"
+    # Arjun (20) didn't: refused with the SAME message as a claim that doesn't exist,
+    # so Asha can't even learn that Arjun has a claim.
+    with pytest.raises(ToolError) as arjuns:
+        await get_claim_status("M123", "C-1004")
+    with pytest.raises(ToolError) as nonexistent:
+        await get_claim_status("M123", "C-9999")
+    assert str(arjuns.value).replace("C-1004", "X") == str(nonexistent.value).replace("C-9999", "X")
+
+
+async def test_the_tool_uses_the_injected_clock(monkeypatch):
+    # On Meera's 18th birthday Asha loses access. This also proves the tool asks
+    # access.today() and doesn't read the real clock itself (the real date is
+    # 2026-12-08 as these tests are written, so only a moved clock can tell).
+    monkeypatch.setattr(access, "today", lambda: date(2032, 5, 10))
+    with pytest.raises(ToolError, match="No claim C-1005 found"):
+        await get_claim_status("M123", "C-1005")
+
+
+async def test_only_the_subscriber_gets_family_rights():
+    with pytest.raises(ToolError, match="No claim C-1005 found"):
+        await get_claim_status("M124", "C-1005")  # Ravi -> Meera's claim
+
+
+async def test_an_adult_dependent_sees_their_own_claim_without_a_patient_field():
+    result = await get_claim_status("M125", "C-1004")  # Arjun, own claim
+    assert result["service"] == "Urgent care visit" and "patient" not in result
 
 
 # ---- get_my_coverage: enrollment (M12 step 2) ----

@@ -35,6 +35,7 @@ code, coinsurance...) live in the models below, which document the files' format
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -77,6 +78,15 @@ class Member(BaseModel):
     subscriber_id: str = Field(pattern=r"^S\d{3}$")  # e.g. "S100"
     relationship: Literal["self", "spouse", "child"]  # to the subscriber; "self" = IS the subscriber
     name: str = Field(min_length=1)
+    # M12 step 3: the AGE decides who may see this member's claims (app/access.py).
+    # In the JSON as "YYYY-MM-DD" (ISO 8601). Strict mode refuses "10/05/2014":
+    # 10 May or 5 October? An ambiguous date is a classic data bug.
+    # We store the birth date, never an age: an age is out of date on the next birthday.
+    date_of_birth: date
+    # M12 step 3: the "written permission" from the FAQ ("Can I see my dependents'
+    # claims?"): an ADULT dependent lets the subscriber see their claims. Ravi has
+    # given it; Arjun hasn't. Default False: private unless the member opts in.
+    shares_claims_with_subscriber: bool = False
     # CONCEPT (healthcare domain): medical, dental and vision are usually SEPARATE
     # plans, each with its own rules, deductible and ID card. plan_id is the medical
     # plan. Ben has no vision plan (null), so Ben must never get vision answers.

@@ -63,6 +63,17 @@ def test_owner_can_fetch_their_claim(client):
     assert response.json()["service"] == "Office visit"
 
 
+def test_family_claim_rules_apply_to_the_direct_endpoint_too(client):
+    # M12 step 3: one rule (access.can_view_claims), every path. Asha:
+    meera = client.get("/me/claims/C-1005", headers=ASHA)        # minor: allowed
+    assert meera.status_code == 200 and meera.json()["patient"] == "Meera Rao"
+    arjun = client.get("/me/claims/C-1004", headers=ASHA)        # adult, no permission
+    assert arjun.status_code == 404 and "Urgent care" not in arjun.text
+    # Arjun can of course see Arjun's own claim (no "patient": it's their own).
+    own = client.get("/me/claims/C-1004", headers={"Authorization": "Bearer token-arjun"})
+    assert own.status_code == 200 and own.json()["patient"] is None
+
+
 # ---- Input validation ----
 
 @pytest.mark.parametrize("path", ["/me/claims/abc", "/me/claims/C-12", "/coverage/7372", "/coverage/abcde"])

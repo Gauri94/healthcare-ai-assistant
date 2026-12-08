@@ -14,7 +14,7 @@ import asyncio  # Python's built-in library for async code: event loop, sleep, g
 from collections.abc import Coroutine  # type of an un-awaited coroutine (used by run_tool)
 from typing import Any
 
-from app import data  # works because app/__init__.py makes "app" a package
+from app import access, data  # works because app/__init__.py makes "app" a package
 from app.policy_search import document_title, documents_for_member, hybrid_search
 
 
@@ -91,16 +91,28 @@ async def get_claim_status(member_id: str, claim_id: str) -> dict:
     # SECURITY: we return the SAME message for "doesn't exist" and "belongs to
     # someone else". Different messages would let an attacker probe which claim IDs
     # exist (an "enumeration" leak).
-    if claim is None or claim.member_id != member_id:
+    #
+    # M12 step 3: "may see" is no longer just "owns it". access.can_view_claims adds
+    # the family rules (a subscriber sees a minor dependent's claims, or an adult
+    # dependent's with permission). Same identical message when refused: telling
+    # Asha "C-1004 exists but it's private" would itself leak that Arjun (an adult)
+    # had a claim. The prompt lets the model explain the GENERAL rule instead.
+    if claim is None or not access.can_view_claims(member_id, claim.member_id, on=access.today()):
         # PYTHON: f-string. Anything in {braces} is evaluated and inserted into the text.
         raise ToolError(f"No claim {claim_id} found on your account.")
 
     # PYDANTIC: model_dump turns the Claim into a plain dict for the LLM;
     # exclude={"member_id"} leaves out the owner's ID (data minimization: don't hand
-    # the LLM more than it needs). The result is the same dict as before M12:
+    # the LLM more than it needs). For the member's OWN claim, the same dict as before M12:
     #   {"claim_id": "C-1001", "service": "Physical therapy", "status": "paid",
     #    "billed": 240.0, "member_owes": 40.0}
-    return claim.model_dump(exclude={"member_id"})
+    result = claim.model_dump(exclude={"member_id"})
+    # For a family member's claim, add whose it is, so the reply can say "Meera's
+    # well visit" instead of sounding like it was Asha's. Only then: for an own claim
+    # the name is not needed, so it's not sent.
+    if claim.member_id != member_id:
+        result["patient"] = data.MEMBERS[claim.member_id].name
+    return result
 
 
 async def check_coverage(member_id: str, cpt_code: str) -> dict:

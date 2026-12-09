@@ -140,6 +140,8 @@ def isolated_app(monkeypatch):
     monkeypatch.setattr(actions, "_orders", {})
     monkeypatch.setattr(graph_agent, "_confirmed", {})
     monkeypatch.setattr(graph_agent, "_confirm_lock", asyncio.Lock())
+    # M9 step 4b: no conversation activity times carried between tests.
+    monkeypatch.setattr(graph_agent, "_last_active", {})
 
     yield  # ---- the test runs here ----
 

@@ -9,6 +9,7 @@ This is why all the M1 rules matter: one blocking call here stalls EVERYONE.
 """
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -39,7 +40,7 @@ logger = logging.getLogger(__name__)
 # PYTHON: @asynccontextmanager turns an async generator (a function with `yield`)
 # into an `async with`-style context manager, which is what FastAPI expects.
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+async def lifespan(fastapi_app: FastAPI) -> AsyncGenerator[None]:
     # M6: load the emergency classifier ONCE, before the first request.
     #   - FAIL FAST: if the model file is missing, the server refuses to start with
     #     a clear message. Much better than discovering it on a member's chat, or
@@ -51,8 +52,19 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     policy_search.warm_up()
     # M9 step 2: load the name detector (spaCy) now, for the same two reasons.
     redaction.warm_up()
+    # M9 step 4b: the background job that deletes idle conversations (graph_agent, section 6).
+    # PYTHON: KEEP a reference to the task. The event loop holds only a weak reference
+    # to it, so a task nobody references can be garbage-collected in the middle of its
+    # work (a warning in the asyncio docs). app.state keeps it, and tests can check it.
+    sweeper = asyncio.create_task(graph_agent.delete_idle_conversations_forever(), name="retention-sweeper")
+    fastapi_app.state.retention_sweeper = sweeper
     yield                              # the server runs while we're paused here
-    await llm_agent.close_client()     # shutdown: close LLM connections cleanly
+    # Shutdown: stop the job (cancel raises CancelledError inside it, at its sleep),
+    # wait until it has stopped, then close LLM connections cleanly.
+    sweeper.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await sweeper
+    await llm_agent.close_client()
 
 
 app = FastAPI(

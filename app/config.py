@@ -14,7 +14,7 @@ startup with a clear error, not halfway through a member's chat.
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -57,6 +57,15 @@ class Settings(BaseSettings):
     # switches to rule-based fallback mode until tomorrow. A KILL SWITCH too:
     # set it to 0 to turn the LLM off instantly without a code change.
     daily_llm_budget_usd: float = 0.50
+
+    # ---- M9 step 4b: RETENTION (app/graph_agent.py, section 6) ----
+    # A conversation's history (the member's words, tool results with claims and
+    # balances, the replies) is DELETED after this many minutes without a message.
+    # PYTHON: Field(gt=0) rejects 0 or less at startup: 0 would mean "no memory at all"
+    # and a negative number would be a typo, so the server refuses to start.
+    conversation_retention_minutes: float = Field(default=30, gt=0)
+    # How often the background job looks for idle conversations to delete.
+    retention_sweep_seconds: float = Field(default=60, ge=0)
 
 
 # PYTHON: @lru_cache (from functools) REMEMBERS a function's return value. Calling

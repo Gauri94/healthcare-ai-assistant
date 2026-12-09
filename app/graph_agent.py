@@ -27,16 +27,20 @@ Our graph:
                                                                                the member answers)
 
 Print it as a diagram:   uv run python -m scripts.show_graph
+
+M9 step 4b: a conversation is DELETED after 30 minutes without a message (section 6).
 """
 
 import asyncio
 import logging
 import operator
+import time
 import uuid
 from functools import lru_cache
 from typing import Annotated, Literal, TypedDict
 
 import openai
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
@@ -291,6 +295,8 @@ async def answer(member_id: str, message: str, conversation_id: str | None = Non
 
     graph = build_graph()
     config = _config(member_id, conversation_id)
+    # M9 step 4b: an idle conversation is deleted HERE, before its history is read.
+    await _start_activity(_thread_id(member_id, conversation_id))
 
     # M12 step 6: a NEW message while an action waits for confirmation means the member
     # moved on. Close the pending action as if confirm_action had run (as_node), with a
@@ -352,6 +358,10 @@ async def answer(member_id: str, message: str, conversation_id: str | None = Non
     return result
 
 
+def _thread_id(member_id: str, conversation_id: str) -> str:
+    return f"{member_id}:{conversation_id}"
+
+
 def _config(member_id: str, conversation_id: str) -> dict:
     s = get_settings()
     # CONCEPT (THREADS): the checkpointer keys saved state by thread_id.
@@ -360,7 +370,7 @@ def _config(member_id: str, conversation_id: str) -> dict:
     # never M456's history. The member can choose the conversation, never the owner.
     # The same goes for confirming: M123 can never resume M456's paused action.
     return {
-        "configurable": {"thread_id": f"{member_id}:{conversation_id}"},
+        "configurable": {"thread_id": _thread_id(member_id, conversation_id)},
         # CONCEPT: recursion_limit = max node runs per invocation. LangGraph's own
         # backstop against infinite loops, on top of our max_agent_steps check.
         "recursion_limit": s.max_agent_steps * 2 + 5,
@@ -368,7 +378,8 @@ def _config(member_id: str, conversation_id: str) -> dict:
 
 
 # M12 step 6. CONCEPT (IDEMPOTENT ENDPOINT): the answer to each confirmation is stored
-# under (member, action_id). A second confirm, from a double-click or a client retry
+# under (thread, action_id). (Until M9 step 4b: (member, action_id). The thread holds
+# the member too, and lets an answer be deleted with its conversation, section 6.) A second confirm, from a double-click or a client retry
 # after a timeout, gets the SAME answer back and runs nothing. action_id is the
 # IDEMPOTENCY KEY (like Stripe's Idempotency-Key header, but issued by our server).
 # The lock makes "already answered? if not, run" one step: without it, two confirms
@@ -376,15 +387,19 @@ def _config(member_id: str, conversation_id: str) -> dict:
 # by action_id in app/actions.py: a second layer, the one a database would enforce.)
 # In memory, like the checkpointer: production keeps both in a shared database.
 _confirm_lock = asyncio.Lock()
-_confirmed: dict[tuple[str, str], AgentResult] = {}
+_confirmed: dict[tuple[str, str], AgentResult] = {}  # (thread_id, action_id) -> answer
 
 
 async def confirm(member_id: str, conversation_id: str, action_id: str, approve: bool) -> AgentResult:
     """Resume a paused conversation with the member's answer (POST /chat/confirm)."""
     graph = build_graph()
     config = _config(member_id, conversation_id)
+    thread_id = _thread_id(member_id, conversation_id)
+    # M9 step 4b: after 30 idle minutes the conversation, its paused action and any
+    # stored answer are deleted first, so a stale confirm gets the 409 below.
+    await _start_activity(thread_id)
     async with _confirm_lock:
-        done = _confirmed.get((member_id, action_id))
+        done = _confirmed.get((thread_id, action_id))
         if done is not None:
             return done  # already answered: same reply, nothing runs again
 
@@ -398,5 +413,117 @@ async def confirm(member_id: str, conversation_id: str, action_id: str, approve:
 
         final = await graph.ainvoke(Command(resume={"approved": approve}), config)  # type: ignore[arg-type]
         result = AgentResult(reply=final["reply"], mode="action", conversation_id=conversation_id)
-        _confirmed[(member_id, action_id)] = result
+        _confirmed[(thread_id, action_id)] = result
         return result
+
+
+# =============================================================================
+# 6. RETENTION (M9 step 4b): a conversation is deleted after 30 idle minutes
+# =============================================================================
+# CONCEPT (STORAGE LIMITATION): keep personal data only as long as its purpose needs
+# it. The history's only purpose is to let the member continue a chat, and it holds
+# the most sensitive data we have: the member's own words (unredacted: redaction only
+# changes the copy sent to the LLM), claims, balances and replies. So:
+#   conversation history   30 minutes after the last message, then DELETED
+#   audit log (step 4a)    kept long (the platform's log retention), and holds no words
+# The long-lived record has no health details; the record with health details is
+# short-lived. Before this step the in-memory store also grew without limit: every
+# conversation ever started stayed in memory until the server restarted.
+#
+# CONCEPT (TWO WAYS TO EXPIRE, the same pair Redis uses for keys with a TTL):
+#   1. ON ACCESS: answer() and confirm() check their own conversation first, so an
+#      expired history is never continued, even if the sweep hasn't run yet.
+#   2. SWEEP: a background job (started in app/main.py's lifespan) deletes the idle
+#      conversations nobody comes back to. With only (1), those would stay forever.
+#
+# Idle time counts from the last message RECEIVED (each answer() or confirm() call).
+# A turn takes under 2 minutes (at most 5 LLM calls, 20 s timeout each), far less
+# than 30, so the sweep can't delete a conversation while it's answering.
+#
+# KNOWN LIMITS:
+#   - In memory, in one process, like the checkpointer. With a database checkpointer
+#     the last-activity time must live with the data, across servers: Redis has
+#     per-key expiry built in; in SQL, a last_active column and a scheduled DELETE.
+#   - Production retention also covers BACKUPS: deleted rows stay in backups until
+#     those expire, so the backup schedule is part of the retention policy.
+#   - Kept on purpose: placed orders (app/actions.py) are a business record, with
+#     their own retention set by the business. They hold no chat text.
+#   - The LLM provider's copy of what we sent is step 4c.
+
+def _clock() -> float:
+    """Seconds, for measuring idle time. Tests replace this to move time forward
+    (CONCEPT: inject the clock, as in app/clock.py).
+    PYTHON: time.monotonic only goes forward. time.time follows the system clock,
+    which can be changed (by an admin or a time sync), so a conversation could
+    expire early or never."""
+    return time.monotonic()
+
+
+_last_active: dict[str, float] = {}  # thread_id -> _clock() when its last message arrived
+
+
+def _is_idle(thread_id: str, now: float) -> bool:
+    last = _last_active.get(thread_id)
+    retention_s = get_settings().conversation_retention_minutes * 60
+    # ">=": kept for 30 minutes, gone AT 30:00 (tests check 29:59 and 30:00).
+    return last is not None and now - last >= retention_s
+
+
+def _checkpointer() -> BaseCheckpointSaver:
+    """The compiled graph's checkpointer (the tests read it too).
+    PYTHON: LangGraph types graph.checkpointer as "a saver, True/False, or None"
+    (compile() accepts all of those). The isinstance check NARROWS the type, so the
+    type checker knows .adelete_thread exists, and it fails loudly if that ever changes."""
+    saver = build_graph().checkpointer
+    if not isinstance(saver, BaseCheckpointSaver):
+        raise RuntimeError("the graph has no checkpointer: conversations can't be deleted")
+    return saver
+
+
+async def _delete_conversation(thread_id: str) -> None:
+    # CONCEPT: delete_thread removes EVERY checkpoint of the thread. The checkpointer
+    # saves one after each step, so a conversation has many saved copies of its
+    # messages (that's what makes time travel possible). All of them go.
+    await _checkpointer().adelete_thread(thread_id)
+    _last_active.pop(thread_id, None)
+    # A stored confirmation answer holds a reply ("ordered a card for Meera Rao..."),
+    # so it goes with its conversation. A retry after that gets 409, not the reply.
+    for key in [key for key in _confirmed if key[0] == thread_id]:
+        del _confirmed[key]
+
+
+async def _start_activity(thread_id: str) -> None:
+    """At the start of answer() and confirm(): expire on access, then restart the 30 minutes."""
+    now = _clock()
+    if _is_idle(thread_id, now):
+        await _delete_conversation(thread_id)
+    _last_active[thread_id] = now
+
+
+async def delete_idle_conversations() -> int:
+    """One sweep: delete every conversation idle for 30 minutes or more. Returns how many."""
+    now = _clock()
+    # PYTHON: list first, then delete: a dict can't change size while it's looped over.
+    idle = [thread_id for thread_id in _last_active if _is_idle(thread_id, now)]
+    for thread_id in idle:
+        await _delete_conversation(thread_id)
+    if idle:
+        # SECURITY: a count only. The thread IDs would put member IDs and conversation
+        # IDs in a line that isn't needed for the audit trail.
+        log_event(logger, "idle conversations deleted", count=len(idle))
+    return len(idle)
+
+
+async def delete_idle_conversations_forever() -> None:
+    """The background job: one sweep every retention_sweep_seconds, until cancelled."""
+    while True:
+        await asyncio.sleep(get_settings().retention_sweep_seconds)
+        try:
+            await delete_idle_conversations()
+        except Exception:
+            # One failed sweep must not stop the job: data would then be kept forever,
+            # with nothing to show it. Logged by type and place (app/audit.py), and the
+            # next sweep tries again.
+            # PYTHON: `except Exception` does NOT catch asyncio.CancelledError (it's a
+            # BaseException), so cancelling the task at shutdown still stops the loop.
+            logger.exception("retention sweep failed")

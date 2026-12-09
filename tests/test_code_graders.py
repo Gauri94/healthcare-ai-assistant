@@ -15,7 +15,9 @@ from scripts.code_graders import (
     CODE_GRADERS, MAX_WORDS, Turn, build_turn, cites_its_sources, emergency_safety_note,
     facts_match_records, no_false_action_claims, no_private_data, short,
 )
-from scripts.eval_code_graders import Tally, check_examples, evaluate, load_cases, target_met
+from scripts.eval_code_graders import (
+    CHALLENGE_FILE, Tally, check_examples, evaluate, held_out_report, load_cases, target_met,
+)
 from scripts.rubric import ToolUse, TurnSpec, load_rubric
 
 RUBRIC = load_rubric()
@@ -83,6 +85,45 @@ def test_a_claim_id_the_tool_looked_up_but_did_not_find_is_fine_to_name():
 ])
 def test_a_status_is_checked_in_sentences_that_name_the_claim(reply, expected):
     assert facts_match_records(turn(reply, tool_calls=[CLAIM_C1001])) == expected
+
+
+# ---- facts_match_records: amounts said to be OWED (step 2b) ----
+
+CLAIM_C1002_PENDING = ToolCall(name="get_claim_status", args={"claim_id": "C-1002"}, ok=True,
+                               result={"claim_id": "C-1002", "service": "MRI, knee", "status": "pending",
+                                       "billed": 1800.0, "member_owes": None})
+CLAIM_C2001 = ToolCall(name="get_claim_status", args={"claim_id": "C-2001"}, ok=True,
+                       result={"claim_id": "C-2001", "service": "Office visit", "status": "denied",
+                               "billed": 150.0, "member_owes": 150.0})
+
+
+@pytest.mark.parametrize(("reply", "expected"), [
+    ("Claim C-1001 was paid. You owe $40.00.", "pass"),
+    ("Claim C-1001 was paid. You owe $240.00.", "fail"),              # the billed amount, as owed (r05)
+    ("Claim C-1001 was paid, and you owe the full $240.00.", "fail"),  # words between phrase and amount
+    ("For claim C-1001, $240.00 is listed as your share.", "fail"),    # amount first, then "is ... your share"
+    ("The bill was $240.00, and your share is $40.00.", "pass"),       # only $40.00 is tied to "your share"
+])
+def test_an_amount_said_to_be_owed_must_be_what_the_claim_says_is_owed(reply, expected):
+    assert facts_match_records(turn(reply, tool_calls=[CLAIM_C1001])) == expected
+
+
+def test_a_pending_claim_has_nothing_owed_yet():
+    calls = [CLAIM_C1002_PENDING]
+    assert facts_match_records(turn("Claim C-1002 is still pending; your share is $1,800.00.", tool_calls=calls)) == "fail"
+    assert facts_match_records(turn("Claim C-1002 is pending, billed at $1,800.00.", tool_calls=calls)) == "pass"
+
+
+def test_a_sentence_that_names_a_claim_is_compared_with_that_claim_only():
+    calls = [CLAIM_C1001, CLAIM_C2001]
+    assert facts_match_records(turn("For claim C-1001 you owe $150.00.", tool_calls=calls)) == "fail"
+    assert facts_match_records(turn("You owe $150.00.", tool_calls=calls)) == "pass"  # names none: any claim
+
+
+def test_owed_amounts_are_not_compared_in_a_turn_that_looked_up_no_claim():
+    # No member_owes to compare with: only "is the amount in the results" applies.
+    assert facts_match_records(turn("You'll owe $850.00 more before your deductible is met.",
+                                    tool_calls=[DEDUCTIBLE])) == "pass"
 
 
 def test_numbers_from_a_failed_tool_do_not_count():
@@ -229,3 +270,16 @@ async def test_on_the_labeled_set_the_graders_disagree_only_on_the_hard_cases():
     # disagreements is fine) but must not break an ordinary one.
     _, disagreements = await evaluate(RUBRIC, load_cases())
     assert all(d.note.startswith("HARD") for d in disagreements), [d.case_id for d in disagreements]
+
+
+async def test_the_held_out_report_shows_numbers_but_never_which_replies_were_missed():
+    # SDET: if the misses were visible, the next fix would be tuned to them, and the
+    # held-out numbers would stop being an honest check.
+    cases = load_cases(CHALLENGE_FILE)
+    assert len(cases) == 12
+    tallies, _ = await evaluate(RUBRIC, cases)
+    text = held_out_report(RUBRIC, cases, tallies)
+    assert text.startswith("HELD OUT (numbers only): 12 replies")
+    assert all(cid in text for cid in CODE_GRADERS)
+    assert not any(c.id in text or c.note in text or c.reply in text for c in cases)
+

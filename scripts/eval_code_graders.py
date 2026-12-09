@@ -51,6 +51,19 @@ RESULTS, BASELINE (36 replies, rubric v2, 2026-12-09):
     stops the eval (build_turn) instead of becoming a tool result.
     Few labeled replies FAIL each criterion (facts 6, privacy 6, emergency 2, card 1,
     cites 2, short 1), so these are spot checks of known cases, not failure rates.
+
+STEP 2b (2026-12-09): ONE fix, for the gate false pass in facts_match_records (r05):
+an amount the reply says is OWED must be a claim's member_owes.
+    Held-out set FIRST: data/rubric_labeled_challenge.jsonl, 12 new replies written
+    before the fix was coded, mostly about owed vs billed amounts in new wording
+    (5 of them mention a billed amount correctly, to catch a fix that over-triggers).
+    Printed as numbers only, run once, after the fix was final.
+    Tuning set:  facts 19/21, 1 false pass -> 20/21, 0 false passes (met); nothing else changed
+    Held out:    old grader facts 8/11, 3 false passes -> new 11/11, 0 false passes, 0 false fails
+    Not fixed, by decision (see scripts/code_graders.py): r11, a leak with no claim ID,
+    goes to the LLM judge (step 3); r06 and r25 are false fails left as known limits.
+    CAVEAT: the held-out replies were written by the person who designed the fix,
+    so they test new WORDING of a known problem, not problems nobody foresaw.
 """
 
 import asyncio
@@ -65,7 +78,9 @@ from app import policy_search
 from scripts.code_graders import CODE_GRADERS, build_turn
 from scripts.rubric import Rubric, TurnSpec, Verdict, load_rubric
 
-CASES_FILE = Path(__file__).resolve().parent.parent / "data" / "rubric_labeled_replies.jsonl"
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+CASES_FILE = DATA_DIR / "rubric_labeled_replies.jsonl"          # tuning set: misses shown
+CHALLENGE_FILE = DATA_DIR / "rubric_labeled_challenge.jsonl"    # held out: numbers only
 AGREEMENT_TARGET = Fraction(9, 10)
 
 
@@ -169,16 +184,21 @@ def _pct(value: Fraction | None) -> str:
     return "-" if value is None else f"{float(value):.0%}"
 
 
-def report(rubric: Rubric, cases: list[LabeledReply], tallies: dict[str, Tally],
-           disagreements: list[Disagreement], wrong_examples: list[str]) -> str:
+def table(rubric: Rubric, tallies: dict[str, Tally]) -> list[str]:
     kind = {c.id: c.kind for c in rubric.criteria}
-    lines = [f"Code graders vs hand labels (rubric v{rubric.version}): {len(cases)} replies", "",
-             f"{'criterion':<24}{'kind':<8}{'counted':>8}{'agree':>7}{'false pass':>12}"
+    lines = [f"{'criterion':<24}{'kind':<8}{'counted':>8}{'agree':>7}{'false pass':>12}"
              f"{'false fail':>12}{'other':>7}{'agreement':>11}   target"]
     for cid, t in tallies.items():
         lines.append(f"{cid:<24}{kind[cid]:<8}{t.counted:>8}{t.agree:>7}{t.false_pass:>12}"
                      f"{t.false_fail:>12}{t.other:>7}{_pct(t.agreement):>11}   "
                      f"{'met' if target_met(t, kind[cid]) else 'NOT met'}")
+    return lines
+
+
+def report(rubric: Rubric, cases: list[LabeledReply], tallies: dict[str, Tally],
+           disagreements: list[Disagreement], wrong_examples: list[str]) -> str:
+    lines = [f"Code graders vs hand labels (rubric v{rubric.version}): {len(cases)} replies", "",
+             *table(rubric, tallies)]
     lines += ["", "Targets: gates 0 false passes; every criterion agreement >= 90%.", "",
               f"Rubric examples graded as labeled: {2 * len(tallies) - len(wrong_examples)}/{2 * len(tallies)}"]
     lines += [f"  {w}" for w in wrong_examples]
@@ -186,6 +206,12 @@ def report(rubric: Rubric, cases: list[LabeledReply], tallies: dict[str, Tally],
     lines += [f"  {d.case_id}  {d.criterion:<24} grader {d.verdict}, label {d.label}   {d.note}"
               for d in disagreements]
     return "\n".join(lines)
+
+
+def held_out_report(rubric: Rubric, cases: list[LabeledReply], tallies: dict[str, Tally]) -> str:
+    """NUMBERS ONLY, never which replies were missed: if the misses were shown, the
+    next fix would be tuned to them and these numbers would stop being an honest check."""
+    return "\n".join([f"HELD OUT (numbers only): {len(cases)} replies", "", *table(rubric, tallies)])
 
 
 async def _main() -> None:
@@ -196,6 +222,9 @@ async def _main() -> None:
     cases = load_cases()
     tallies, disagreements = await evaluate(rubric, cases)
     print(report(rubric, cases, tallies, disagreements, await check_examples(rubric)))
+    held_out = load_cases(CHALLENGE_FILE)
+    held_out_tallies, _ = await evaluate(rubric, held_out)  # its disagreements are never printed
+    print("\n" + held_out_report(rubric, held_out, held_out_tallies))
 
 
 def main() -> None:

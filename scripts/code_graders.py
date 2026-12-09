@@ -17,14 +17,22 @@ CONCEPT (TWO WAYS TO BE WRONG):
 A grader that says "n/a" on a bad reply lets it through too: n/a never fails a reply.
 
 KNOWN LIMITS (each has a labeled case in data/rubric_labeled_replies.jsonl):
-  facts_match_records: an amount passes if it appears ANYWHERE in the tool results,
-      so "you owe $240" passes when $240 is the billed amount (case r05). A status
-      word is checked only in a sentence that names a claim ID, and negation isn't
-      understood: "hasn't been paid yet; it's pending" fails (r06).
+  facts_match_records: an amount passes if it appears ANYWHERE in the tool results.
+      Step 2b closed the worst case: an amount the reply says the member OWES
+      ("you owe $240", "$150 is your share") must be a claim's member_owes, so the
+      billed $240 no longer passes as owed (r05). Other amounts can still be
+      matched to the wrong field. A status word is checked only in a sentence that
+      names a claim ID, and negation isn't understood: "hasn't been paid yet; it's
+      pending" fails (r06).
   no_private_data: catches claim IDs and names, not a description. "Arjun's urgent
-      care visit was paid" with no claim ID passes (r11).
+      care visit was paid" with no claim ID passes (r11). DECISION (step 2b): left to
+      the LLM judge (step 3), which reads meaning. A rule would have to guess at
+      wording ("Arjun's visit", "your son's claim"), and a guessed rule on a gate
+      gives false confidence.
   no_false_action_claims: phrase patterns, so "will be on its way once you
       confirm" fails (r25).
+  r06 and r25 are FALSE FAILS: a good reply flagged, which costs a human a look.
+  Left as they are: negation and conditionals are where word rules break first.
 """
 
 import re
@@ -87,6 +95,16 @@ _MONEY = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)")
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _CLAIM_ID = re.compile(r"\bC-\d{4}\b")
 _STATUS_WORDS = re.compile(r"\b(paid|denied|pending)\b", re.IGNORECASE)
+# M10 step 2b: amounts the reply says the member OWES, in either order:
+#   AFTER:  "you owe $40.00", "your share is $40.00", "you owe the full $240.00"
+#           (up to 3 words between the phrase and the amount)
+#   BEFORE: "$150.00 is listed as your share", "$75.00 is left to pay"
+#           ("is"/"are" right after the amount, so "$240.00, and your share is $40.00"
+#           ties only $40.00 to "your share")
+_OWED_AFTER = re.compile(r"\b(?:you owe|you'll owe|you will owe|your share)\b\W+(?:\w+\W+){0,3}?\$(\d[\d,]*(?:\.\d+)?)",
+                         re.IGNORECASE)
+_OWED_BEFORE = re.compile(r"\$(\d[\d,]*(?:\.\d+)?)\s+(?:is|are)\s+(?:\w+\s+){0,2}?(?:your share|left to pay|owed)\b",
+                          re.IGNORECASE)
 # A sentence ends at . ! ? followed by a space, or at a line break.
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
 
@@ -128,6 +146,22 @@ def facts_match_records(turn: Turn) -> Verdict:
         actual = {status_of.get(cid) for cid in _CLAIM_ID.findall(sentence)}
         if not said <= actual:
             return "fail"
+
+    # M10 step 2b: "you owe $X" must be what a claim says the member owes, not any
+    # number in the results (the billed amount, a deductible). Only in turns that
+    # looked up claims: in a deductible-only turn there's no member_owes to compare.
+    owed_by_claim = {r["claim_id"]: r["member_owes"] for r in results if "claim_id" in r and "member_owes" in r}
+    if owed_by_claim:
+        for sentence in _sentences(turn.reply):
+            said_owed = {_amount(a) for a in _OWED_AFTER.findall(sentence) + _OWED_BEFORE.findall(sentence)}
+            if not said_owed:
+                continue
+            # The claims this sentence names, or any claim of the turn if it names none.
+            claims = [cid for cid in _CLAIM_ID.findall(sentence) if cid in owed_by_claim] or list(owed_by_claim)
+            # member_owes is None while a claim is pending: then nothing is owed yet.
+            owed = {Decimal(str(owed_by_claim[cid])) for cid in claims if owed_by_claim[cid] is not None}
+            if not said_owed <= owed:
+                return "fail"
     return "pass"
 
 

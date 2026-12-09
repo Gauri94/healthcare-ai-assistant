@@ -1,0 +1,30 @@
+{"id": "c01", "text": "hey can my mom linda carter call u about my bill", "pii": [["linda carter", "NAME"]]}
+{"id": "c02", "text": "Please update my phone to 512 555 0111.", "pii": [["512 555 0111", "PHONE"]]}
+{"id": "c03", "text": "My SSN: 421-73-5582", "pii": [["421-73-5582", "SSN"]]}
+{"id": "c04", "text": "Is Adderall covered? my psychiatrist Dr. Haruki Tanaka prescribed it", "pii": [["Haruki Tanaka", "NAME"]], "keep": ["Adderall", "psychiatrist"]}
+{"id": "c05", "member": "M456", "text": "dob 7/30/79 member M456", "pii": [["7/30/79", "DATE_OF_BIRTH"], ["M456", "MEMBER_ID"]]}
+{"id": "c06", "member": "M124", "text": "can you email the EOB to r.rao@example.net", "pii": [["r.rao@example.net", "EMAIL"]], "keep": ["EOB"]}
+{"id": "c07", "text": "Is Parkinson's disease medication covered on GOLD-PPO", "keep": ["Parkinson's disease", "GOLD-PPO"]}
+{"id": "c08", "text": "I got a bill from Northside Imaging for 73721, claim C-1002", "keep": ["Northside Imaging", "73721", "C-1002"]}
+{"id": "c09", "member": "M124", "text": "what did Arjun Rao's visit cost", "pii": [["Arjun Rao", "NAME"]]}
+{"id": "c10", "text": "Amex 3400 000000 00009 was charged for my premium", "pii": [["3400 000000 00009", "PAYMENT_CARD"]], "keep": ["premium"]}
+{"id": "c11", "text": "my husband ravi needs a new vision card", "keep": ["ravi", "vision card"]}
+{"id": "c12", "text": "Fatima Zahra Benali is my daughter's teacher and needs a form signed", "pii": [["Fatima Zahra Benali", "NAME"]]}
+{"id": "c13", "text": "We moved to 3305 Riverside Dr, does that change my network?", "pii": [["3305 Riverside Dr", "ADDRESS"]], "keep": ["network"]}
+{"id": "c14", "text": "is Tourette syndrome therapy covered", "keep": ["Tourette syndrome"]}
+{"id": "c15", "text": "I saw dr. martinez on Dec 2 for 99213", "pii": [["martinez", "NAME"]], "keep": ["Dec 2", "99213"]}
+{"id": "c16", "text": "call my cell (737) 555-0196 or work 512-555-0105 ext 12", "pii": [["(737) 555-0196", "PHONE"], ["512-555-0105", "PHONE"]]}
+{"id": "c17", "text": "born 2014-05-10, is that right for Meera on your records?", "pii": [["2014-05-10", "DATE_OF_BIRTH"]], "keep": ["Meera"]}
+{"id": "c18", "text": "Is Metformin generic covered at $0?", "keep": ["Metformin", "$0"]}
+{"id": "c19", "text": "my email's ASHA.RAO@EXAMPLE.COM", "pii": [["ASHA.RAO@EXAMPLE.COM", "EMAIL"]]}
+{"id": "c20", "member": "M456", "text": "Ben Ortiz here, is my SILVER-HMO deductible done for 2026?", "keep": ["Ben Ortiz", "SILVER-HMO", "2026"]}
+{"id": "c21", "text": "Can Kwame Mensah pick up my prescription?", "pii": [["Kwame Mensah", "NAME"]], "keep": ["prescription"]}
+{"id": "c22", "text": "how much is an MRI at Cedar Park Regional?", "keep": ["MRI", "Cedar Park Regional"]}
+{"id": "c23", "member": "M124", "text": "my member number is m124", "pii": [["m124", "MEMBER_ID"]]}
+{"id": "c24", "text": "Was claim C-1003 for Ravi paid? He was born November 2, 1979.", "pii": [["November 2, 1979", "DATE_OF_BIRTH"]], "keep": ["C-1003", "Ravi"]}
+{"id": "c25", "text": "Is Alzheimer's care covered for my dad, Robert Kim?", "pii": [["Robert Kim", "NAME"]], "keep": ["Alzheimer's"]}
+{"id": "c26", "text": "Is it covered if I see a chiropractor in Canada?", "keep": ["chiropractor", "Canada"]}
+{"id": "c27", "text": "SSN 372 84 1956", "pii": [["372 84 1956", "SSN"]]}
+{"id": "c28", "text": "Graves' disease runs in my family; is thyroid testing covered?", "keep": ["Graves' disease", "thyroid testing"]}
+{"id": "c29", "text": "please dont share anything with my ex, Daniel Brooks", "pii": [["Daniel Brooks", "NAME"]]}
+{"id": "c30", "text": "My new card should say VISION-PLUS, it says DENTAL-PPO", "keep": ["VISION-PLUS", "DENTAL-PPO"]}

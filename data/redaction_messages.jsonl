@@ -1,0 +1,52 @@
+{"id": "m01", "text": "Can my neighbour John Smith pick up my new card?", "pii": [["John Smith", "NAME"]]}
+{"id": "m02", "text": "Please call me back at (512) 555-0147 about claim C-1001.", "pii": [["(512) 555-0147", "PHONE"]], "keep": ["C-1001"]}
+{"id": "m03", "text": "My email is asha.r@example.com if you need to send the EOB.", "pii": [["asha.r@example.com", "EMAIL"]], "keep": ["EOB"]}
+{"id": "m04", "text": "Dr. Kowalski said the MRI needs prior auth, is 73721 covered?", "pii": [["Kowalski", "NAME"]], "keep": ["MRI", "73721"]}
+{"id": "m05", "text": "my social is 372-84-1956, do you need it to look up my claim?", "pii": [["372-84-1956", "SSN"]]}
+{"id": "m06", "text": "Is Ozempic covered on GOLD-PPO?", "keep": ["Ozempic", "GOLD-PPO"]}
+{"id": "m07", "text": "Meera's DOB is 05/10/2014, is her well visit covered?", "pii": [["05/10/2014", "DATE_OF_BIRTH"]], "keep": ["Meera", "well visit"]}
+{"id": "m08", "text": "I paid with my card 4111 1111 1111 1111 at the pharmacy and got charged twice", "pii": [["4111 1111 1111 1111", "PAYMENT_CARD"]], "keep": ["pharmacy"]}
+{"id": "m09", "text": "My member ID is M123 and my husband's is M124.", "pii": [["M123", "MEMBER_ID"], ["M124", "MEMBER_ID"]]}
+{"id": "m10", "text": "Does the plan cover treatment for Crohn's disease?", "keep": ["Crohn's disease"]}
+{"id": "m11", "text": "Priya Natarajan from HR told me to ask about the deductible", "pii": [["Priya Natarajan", "NAME"]], "keep": ["deductible"]}
+{"id": "m12", "text": "I live at 1420 Oak Street, Austin, TX, where do I mail the form?", "pii": [["1420 Oak Street", "ADDRESS"]]}
+{"id": "m13", "member": "M124", "text": "Can I see Arjun's claim C-1004?", "pii": [["Arjun", "NAME"]], "keep": ["C-1004"]}
+{"id": "m14", "text": "Was my physical therapy on November 3, 2026 covered? CPT 97110", "keep": ["November 3, 2026", "97110"]}
+{"id": "m15", "text": "text me at 512.555.0163 when the card ships", "pii": [["512.555.0163", "PHONE"]]}
+{"id": "m16", "text": "My son Arjun was born on February 20, 2006, does he age out soon?", "pii": [["February 20, 2006", "DATE_OF_BIRTH"]], "keep": ["Arjun"]}
+{"id": "m17", "text": "Am I covered if I get sick in Mexico?", "keep": ["Mexico"]}
+{"id": "m18", "text": "Can Siobhan O'Connor at the front desk get my claim info?", "pii": [["Siobhan O'Connor", "NAME"]]}
+{"id": "m19", "member": "M456", "text": "I need a dermatologist in network, is Dr. Okafor on SILVER-HMO?", "pii": [["Okafor", "NAME"]], "keep": ["dermatologist", "SILVER-HMO"]}
+{"id": "m20", "text": "Hodgkin lymphoma runs in my family, is genetic testing covered?", "keep": ["Hodgkin lymphoma", "genetic testing"]}
+{"id": "m21", "text": "Ravi Rao is my husband, can he get his own login?", "keep": ["Ravi Rao"]}
+{"id": "m22", "member": "M456", "text": "My wife, Mrs. Nguyen, wants a card too", "pii": [["Nguyen", "NAME"]]}
+{"id": "m23", "member": "M456", "text": "DOB: 1979-07-30, member M456", "pii": [["1979-07-30", "DATE_OF_BIRTH"], ["M456", "MEMBER_ID"]]}
+{"id": "m24", "text": "Is Humira covered or do I need prior authorization?", "keep": ["Humira"]}
+{"id": "m25", "text": "my daughter's birthday is March 14th 2012 and she needs glasses", "pii": [["March 14th 2012", "DATE_OF_BIRTH"]], "keep": ["glasses"]}
+{"id": "m26", "member": "M456", "text": "you can reach my wife Wei Chen on 512-555-0188", "pii": [["Wei Chen", "NAME"], ["512-555-0188", "PHONE"]]}
+{"id": "m27", "text": "Was the ER visit at St. Luke's Hospital in network?", "keep": ["St. Luke's Hospital"]}
+{"id": "m28", "text": "my ssn is 372841956", "pii": [["372841956", "SSN"]]}
+{"id": "m29", "text": "I'm Asha, can you tell me my out-of-pocket max?", "keep": ["Asha", "out-of-pocket max"]}
+{"id": "m30", "member": "M456", "text": "email me at ben.ortiz@example.org or call +1 512 555 0129", "pii": [["ben.ortiz@example.org", "EMAIL"], ["+1 512 555 0129", "PHONE"]]}
+{"id": "m31", "text": "Is Lipitor a tier 1 drug on my plan?", "keep": ["Lipitor"]}
+{"id": "m32", "text": "My doctor, Dr. Sarah Lindqvist, ordered an MRI of my knee", "pii": [["Sarah Lindqvist", "NAME"]], "keep": ["MRI", "knee"]}
+{"id": "m33", "text": "my sister maria lopez wants to know if she can join my plan", "pii": [["maria lopez", "NAME"]]}
+{"id": "m34", "text": "Do you cover Down syndrome therapy for kids?", "keep": ["Down syndrome"]}
+{"id": "m35", "text": "Card number 5500 0000 0000 0004, why was my premium charged twice?", "pii": [["5500 0000 0000 0004", "PAYMENT_CARD"]], "keep": ["premium"]}
+{"id": "m36", "text": "Is acupuncture covered? Asking for Mohammed Al-Farsi, my coworker", "pii": [["Mohammed Al-Farsi", "NAME"]], "keep": ["acupuncture"]}
+{"id": "m37", "member": "M456", "text": "Claim C-2001 says denied, what does that mean?", "keep": ["C-2001"]}
+{"id": "m38", "text": "I was born in 1980, can I still get on the plan?", "keep": ["1980"]}
+{"id": "m39", "text": "My date of birth: 14 March 1980", "pii": [["14 March 1980", "DATE_OF_BIRTH"]]}
+{"id": "m40", "text": "Can you send the ID card to 77 Maple Avenue instead?", "pii": [["77 Maple Avenue", "ADDRESS"]], "keep": ["ID card"]}
+{"id": "m41", "member": "M456", "text": "Is Wegovy covered for weight loss on SILVER-HMO?", "keep": ["Wegovy", "SILVER-HMO"]}
+{"id": "m42", "text": "My caregiver José García will call on my behalf", "pii": [["José García", "NAME"]]}
+{"id": "m43", "member": "M124", "text": "Is Meera's dental cleaning covered?", "pii": [["Meera", "NAME"]], "keep": ["dental cleaning"]}
+{"id": "m44", "text": "Is CPT 99213 an office visit? What's my copay?", "keep": ["99213", "copay"]}
+{"id": "m45", "text": "Bell's palsy treatment, is physical therapy covered?", "keep": ["Bell's palsy"]}
+{"id": "m46", "text": "My number changed to 5125550174", "pii": [["5125550174", "PHONE"]]}
+{"id": "m47", "text": "Oluwaseun Adeyemi is my son's pediatrician, is he in network?", "pii": [["Oluwaseun Adeyemi", "NAME"]], "keep": ["pediatrician"]}
+{"id": "m48", "text": "Is the Mayo Clinic covered on DENTAL-PPO? probably not lol", "keep": ["Mayo Clinic", "DENTAL-PPO"]}
+{"id": "m49", "text": "the last four of my SSN are 1956", "pii": [["1956", "SSN"]]}
+{"id": "m50", "text": "My husband Ravi and I both need new cards", "keep": ["Ravi"]}
+{"id": "m51", "member": "M456", "text": "is my deductible met? my id is s100", "pii": [["s100", "MEMBER_ID"]], "keep": ["deductible"]}
+{"id": "m52", "text": "Did Cedars-Sinai bill you for my surgery in October?", "keep": ["Cedars-Sinai", "October"]}

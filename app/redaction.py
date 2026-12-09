@@ -205,22 +205,28 @@ def _merge(results: list[RecognizerResult]) -> list[tuple[int, int, str]]:
     return spans
 
 
-def redact(text: str, keep: Iterable[tuple[int, int]] = ()) -> str:
-    """Identifiers in `text` -> [NAME], [PHONE], ...
+def find(text: str, keep: Iterable[tuple[int, int]] = ()) -> list[tuple[int, int, str]]:
+    """WHERE redact() would replace: (start, end, label), in order, overlaps merged.
 
     keep: spans that must survive, given by step 1: the member's known family names
     (they become PERSON_n next). A detection is dropped only if it lies entirely
     inside a kept span or allowed text.
         Asha:  "Meera Smith called"  "Meera" is kept, but the detection is
-               "Meera Smith", which isn't inside it -> "[NAME] called"
+               "Meera Smith", which isn't inside it -> [(0, 11, "[NAME]")]
+    Step 3's eval scores these spans against labeled identifiers.
     """
     if not text.strip():
-        return text
+        return []
     safe = [m.span() for m in ALLOWED.finditer(text)] + list(keep)
     found = [r for r in _analyzer().analyze(text=text, language="en", entities=list(LABELS))
              if not _inside((r.start, r.end), safe)]
+    return _merge(found)
+
+
+def redact(text: str, keep: Iterable[tuple[int, int]] = ()) -> str:
+    """Identifiers in `text` -> [NAME], [PHONE], ...   "Meera Smith called" -> "[NAME] called"."""
     parts, last = [], 0
-    for start, end, label in _merge(found):
+    for start, end, label in find(text, keep):
         parts += [text[last:start], label]
         last = end
     parts.append(text[last:])

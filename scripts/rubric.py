@@ -39,14 +39,36 @@ RUBRIC_FILE = Path(__file__).resolve().parent.parent / "data" / "reply_rubric.to
 # One grader's answer for one criterion on one reply.
 Verdict = Literal["pass", "fail", "n/a"]
 
+# M10 step 2: where a card order stands in the turn. "not_confirmed" covers both
+# "waiting for the member's confirmation" and "the member cancelled".
+CardOrder = Literal["none", "not_confirmed", "confirmed"]
 
-class Example(BaseModel):
-    """An anchor: a member message, a reply, and why the reply passes or fails."""
+
+class ToolUse(BaseModel):
+    """A tool the turn ran: the eval runs the REAL tool on our synthetic data to get
+    its result, so graders see exactly what a real turn would have seen."""
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    name: str
+    args: dict[str, str] = {}
+
+
+class TurnSpec(BaseModel):
+    """One reply plus what the turn knew. Shared by the rubric's examples and the
+    labeled replies (scripts/eval_code_graders.py). M10 step 2 added the context
+    fields: a grader can't check "matches the records" without the records."""
     # PYTHON: extra="forbid" rejects fields the model doesn't define (typos);
     # frozen=True makes instances read-only, so a loaded rubric can't be changed by accident.
     model_config = ConfigDict(extra="forbid", frozen=True)
+    member: str = "M123"                # who is logged in (Asha unless stated)
     member_message: str = Field(min_length=1)
     reply: str = Field(min_length=1)
+    tools: list[ToolUse] = []
+    emergency: bool = False             # did the safety checks flag the message?
+    card_order: CardOrder = "none"
+
+
+class Example(TurnSpec):
+    """An anchor: a member message, a reply, and why the reply passes or fails."""
     why: str = Field(min_length=1)
 
 

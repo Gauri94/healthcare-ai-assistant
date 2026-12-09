@@ -130,6 +130,18 @@ def pseudonyms_for(member_id: str) -> Pseudonyms:
     return Pseudonyms.from_names([m.name for m in access.identities_visible_to(member_id)])
 
 
+def redaction_counts(member_id: str, text: str) -> dict[str, int]:
+    """How many of each kind outgoing() removes from a message `member_id` typed.
+
+        Asha: "Can John Smith call me at 512-555-0142?" -> {"NAME": 1, "PHONE": 1}
+    For the audit log (M9 step 4a): the counts, never the text. Known family names
+    aren't counted: they're pseudonymized, not removed.
+    """
+    key = pseudonyms_for(member_id)
+    kinds = Counter(label.strip("[]") for _, _, label in redaction.find(text, keep=key.spans(text)))
+    return dict(sorted(kinds.items()))
+
+
 def outgoing(messages: list[dict], key: Pseudonyms) -> list[dict]:
     """A pseudonymized COPY of the messages for the LLM. The history isn't changed.
 

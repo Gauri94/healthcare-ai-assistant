@@ -8,24 +8,27 @@ awaits a slow tool, the server keeps handling other members' requests.
 This is why all the M1 rules matter: one blocking call here stalls EVERYONE.
 """
 
+import asyncio
 import logging
-import uuid
-from collections.abc import AsyncGenerator
+import time
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import FastAPI, Path, Request
+from fastapi import FastAPI, Path, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from app import graph_agent, llm_agent, policy_search, redaction
+from app import audit, graph_agent, llm_agent, policy_search, privacy, redaction
+from app.audit import log_event
 from app.auth import CurrentMember
 from app.config import get_settings
 from app.safety import SAFETY_NOTE, check_emergency, classify_emergency, load_classifier
 from app.schemas import ChatRequest, ChatResponse, ClaimOut, ConfirmRequest, CoverageOut, DeductibleOut
 from app.tools import ToolError, check_coverage, get_claim_status, get_deductible, run_tool
 
-# Show INFO-level logs (e.g. "LLM fallback: ...") in the terminal.
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# M9 step 4a: every log line is one JSON object on stdout, with the request ID
+# (app/audit.py). Before: logging.basicConfig with a free-text format.
+audit.configure()
 logger = logging.getLogger(__name__)
 
 
@@ -60,6 +63,28 @@ app = FastAPI(
                 "Click **Authorize** and paste a token to log in: `token-asha` (subscriber), "
                 "`token-ravi` or `token-arjun` (Asha's dependents) or `token-ben`.",
 )
+
+
+# CONCEPT (FastAPI): a MIDDLEWARE wraps every request: code before call_next runs
+# before the endpoint, code after it runs on the way out. Here (M9 step 4a): give
+# the request an ID, so every log line it causes carries the same ID (app/audit.py),
+# and return the ID in the X-Request-ID header.
+@app.middleware("http")
+async def request_id_middleware(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    request_id = audit.new_request_id()
+    token = audit.request_id_var.set(request_id)
+    try:
+        response = await call_next(request)
+    finally:
+        audit.request_id_var.reset(token)  # the next request mustn't see this ID
+    response.headers["X-Request-ID"] = request_id
+    return response
+
+
+def _request_id() -> str:
+    # Set by the middleware for every HTTP request; a new one if called without it.
+    return audit.current_request_id() or audit.new_request_id()
 
 
 # CONCEPT (FastAPI): an EXCEPTION HANDLER turns a Python exception into an HTTP
@@ -134,7 +159,8 @@ async def coverage(
 # like member_id) -> automatic 422 with details, and this function never runs.
 @app.post("/chat", response_model=ChatResponse)
 async def chat(body: ChatRequest, member_id: CurrentMember) -> ChatResponse:
-    request_id = str(uuid.uuid4())
+    request_id = _request_id()
+    started = time.perf_counter()
 
     # ---- M6: safety check FIRST, before any LLM or tool ----
     # CONCEPT (guardrail placement): this sits OUTSIDE both agent engines, so it
@@ -142,11 +168,11 @@ async def chat(body: ChatRequest, member_id: CurrentMember) -> ChatResponse:
     # an outage or the budget cap. Cost $0, latency ~microseconds.
     emergency = check_emergency(body.message)
     if emergency is not None:
-        # SECURITY/PRIVACY: log WHICH rule fired and the request_id, NOT the
-        # message text. Health messages are sensitive (PHI); logs get copied to
-        # many systems. The request_id lets support find the case if needed.
-        logger.warning("emergency detected: category=%s rule=%s source=%s request_id=%s",
-                       emergency.category, emergency.rule, emergency.source, request_id)
+        # SECURITY/PRIVACY: log WHICH rule fired, NOT the message text. Health
+        # messages are sensitive (PHI); logs get copied to many systems. The
+        # request_id (added to every line) lets support find the case if needed.
+        log_event(logger, "emergency detected", logging.WARNING, member_id=member_id,
+                  category=emergency.category, rule=emergency.rule, source=emergency.source)
         return ChatResponse(
             reply=emergency.reply,
             tool_calls=[],
@@ -171,9 +197,9 @@ async def chat(body: ChatRequest, member_id: CurrentMember) -> ChatResponse:
     #     classification = await asyncio.to_thread(classify_emergency, body.message)
     classification = classify_emergency(body.message)
     if classification.flagged:
-        # PRIVACY: the score and request_id, never the message text (PHI).
-        logger.info("possible emergency (classifier): score=%.3f threshold=%.3f request_id=%s",
-                    classification.score, classification.threshold, request_id)
+        # PRIVACY: the score, never the message text (PHI).
+        log_event(logger, "possible emergency (classifier)",
+                  score=round(classification.score, 3), threshold=classification.threshold)
 
     # Pick the engine from settings. Both fall back to the rule-based planner by
     # themselves when needed (no key, budget reached, provider error).
@@ -190,11 +216,21 @@ async def chat(body: ChatRequest, member_id: CurrentMember) -> ChatResponse:
     # M8 step 5d: citations the check removed (app/citations.py). Worth watching: a
     # rise after a model or prompt change means the model cites worse. Alerting would
     # watch this log line.
-    # PRIVACY: the COUNT and request_id only. An invented ID is text the model wrote
-    # from the conversation, and even a real one names the topic ("...#fertility-...").
+    # PRIVACY: the COUNT only. An invented ID is text the model wrote from the
+    # conversation, and even a real one names the topic ("...#fertility-...").
     if result.unverified_citations:
-        logger.warning("unverified citations removed: count=%d request_id=%s",
-                       len(result.unverified_citations), request_id)
+        log_event(logger, "unverified citations removed", logging.WARNING,
+                  count=len(result.unverified_citations))
+
+    # M9 step 4a: ONE audit record per chat turn: who, what ran, what the privacy
+    # gateway removed (counts by kind), how long it took. Never the message or reply.
+    # Redaction is spaCy CPU work again (1 to 2 ms), so off the event loop.
+    redactions = await asyncio.to_thread(privacy.redaction_counts, member_id, body.message)
+    log_event(logger, "chat answered", member_id=member_id, mode=result.mode,
+              tools=[call.name for call in result.tool_calls], llm_calls=result.llm_calls,
+              redactions=redactions, possible_emergency=classification.flagged,
+              cost_usd=round(result.cost_usd, 6),
+              duration_ms=round(1000 * (time.perf_counter() - started)))
 
     # NOTE: returning tool_calls (including raw results) is great for debugging and
     # evals. In production you might hide results from the client and keep them
@@ -221,10 +257,10 @@ async def chat(body: ChatRequest, member_id: CurrentMember) -> ChatResponse:
 # Errors: 422 bad body, 401 no token, 409 nothing waiting with that action_id.
 @app.post("/chat/confirm", response_model=ChatResponse)
 async def confirm_action(body: ConfirmRequest, member_id: CurrentMember) -> ChatResponse:
-    request_id = str(uuid.uuid4())
+    request_id = _request_id()
     result = await graph_agent.confirm(member_id, body.conversation_id, body.action_id, body.approve)
     # Audit log: WHO decided WHAT, by IDs only (no names, no card details).
-    logger.info("action answered: approve=%s action_id=%s request_id=%s",
-                body.approve, body.action_id, request_id)
+    log_event(logger, "action answered", member_id=member_id, approve=body.approve,
+              action_id=body.action_id)
     return ChatResponse(reply=result.reply, tool_calls=[], mode=result.mode, cost_usd=0.0,
                         conversation_id=body.conversation_id, request_id=request_id)

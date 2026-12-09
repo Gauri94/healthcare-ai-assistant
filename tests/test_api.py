@@ -5,6 +5,7 @@ network, so these tests are fast. Using it in a `with` block also runs the app's
 lifespan (startup and shutdown), like a real server would.
 """
 
+import json
 import logging
 
 import pytest
@@ -13,7 +14,7 @@ from fastapi.testclient import TestClient
 from app import data
 from app.auth import FAKE_TOKENS
 from app.main import app
-from tests.conftest import ASHA, BEN, text_reply, tool_reply
+from tests.conftest import ASHA, BEN, logged, text_reply, tool_reply
 
 
 @pytest.fixture
@@ -136,9 +137,10 @@ def test_chat_returns_verified_citations_and_logs_only_a_count_of_removed_ones(c
         "document": "GOLD-PPO",
         "section": "Fertility and assisted reproductive technology",
     }]
-    assert f"unverified citations removed: count=1 request_id={data['request_id']}" in caplog.text
+    [record] = logged(caplog, "unverified citations removed")
+    assert (record["count"], record["request_id"]) == (1, data["request_id"])
     # PRIVACY: the invented ID (model-written text) stays out of the logs.
-    assert "acupuncture" not in caplog.text.lower()
+    assert "acupuncture" not in json.dumps(logged(caplog)).lower()
 
 
 # ---- M12 step 6: confirming an action over HTTP ----
@@ -157,8 +159,11 @@ def test_a_card_request_is_confirmed_through_its_own_endpoint(client, fake_llm, 
     assert done.json()["reply"].startswith("Done: I ordered a replacement dental ID card (DENTAL-PPO)")
     assert (done.json()["mode"], done.json()["pending_action"]) == ("action", None)
     # Audit line: who decided what, by IDs. No names or card details in the log.
-    assert f"action answered: approve=True action_id={pending['action_id']}" in caplog.text
-    assert "Asha" not in caplog.text and "dental" not in caplog.text
+    [record] = logged(caplog, "action answered")
+    assert (record["member_id"], record["approve"], record["action_id"]) == ("M123", True, pending["action_id"])
+    assert record["request_id"] == done.json()["request_id"] == done.headers["X-Request-ID"]
+    written = json.dumps(logged(caplog))
+    assert "Asha" not in written and "dental" not in written
 
     # A retry gets the same answer (idempotent), not a second order.
     assert client.post("/chat/confirm", headers=ASHA, json=answer).json()["reply"] == done.json()["reply"]

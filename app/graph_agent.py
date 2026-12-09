@@ -43,6 +43,7 @@ from langgraph.types import Command, interrupt
 from openai.types.chat import ChatCompletionMessageFunctionToolCall
 
 from app import actions
+from app.audit import log_event
 from app.budget import tracker
 from app.citations import sources_sent, verify_citations
 from app.config import get_settings
@@ -220,7 +221,7 @@ async def confirm_action(state: AgentState) -> dict:
 
 async def step_limit(state: AgentState) -> dict:
     """NODE: too many LLM calls this turn. Stop with a polite message."""
-    logger.warning("LangGraph agent hit max_agent_steps=%d", get_settings().max_agent_steps)
+    log_event(logger, "agent hit the step limit", logging.WARNING, max_steps=get_settings().max_agent_steps)
     # We also add the reply to the history, so the next turn sees a complete exchange.
     return {"reply": STEP_LIMIT_REPLY,
             "messages": [{"role": "assistant", "content": STEP_LIMIT_REPLY}]}

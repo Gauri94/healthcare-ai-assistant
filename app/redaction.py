@@ -209,6 +209,10 @@ class OfflineEmailRecognizer(EmailRecognizer):
         return _OFFLINE_DOMAINS(pattern_text).fqdn != ""
 
 
+_OTHER_SPACY_LABELS = ["CARDINAL", "DATE", "EVENT", "FAC", "GPE", "LANGUAGE", "LAW", "LOC", "MONEY",
+                       "NORP", "ORDINAL", "ORG", "PERCENT", "PRODUCT", "QUANTITY", "TIME", "WORK_OF_ART"]
+
+
 # PYTHON: @cache runs the function once and returns the same engine afterwards.
 # Loading spaCy takes a moment; analyzing a message takes milliseconds.
 @cache
@@ -216,6 +220,13 @@ def _analyzer() -> AnalyzerEngine:
     nlp_engine = NlpEngineProvider(nlp_configuration={
         "nlp_engine_name": "spacy",
         "models": [{"lang_code": "en", "model_name": SPACY_MODEL}],
+        # spaCy's English models find 18 kinds of entity (the OntoNotes labels); we
+        # use PERSON only. Saying so also stops Presidio from logging a warning on
+        # every message ("Entity PRODUCT is not mapped...", seen in step 4a's logs).
+        "ner_model_configuration": {
+            "model_to_presidio_entity_mapping": {"PERSON": "PERSON"},
+            "labels_to_ignore": _OTHER_SPACY_LABELS,
+        },
     }).create_engine()
     # Only the recognizers we chose. Presidio's defaults also include driver's
     # licence and bank-number patterns that flag plain numbers like CPT codes.

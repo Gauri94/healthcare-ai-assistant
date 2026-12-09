@@ -182,6 +182,14 @@ def engine(request, monkeypatch) -> str:
     return request.param
 
 
+def logged(caplog, event: str | None = None) -> list[dict]:
+    """The captured log records as the JSON lines production writes (app/audit.py),
+    optionally only those of one event:   [record] = logged(caplog, "chat answered")"""
+    from app.audit import JsonFormatter
+    lines = [json.loads(JsonFormatter().format(r)) for r in caplog.records]
+    return [line for line in lines if event is None or line["event"] == event]
+
+
 async def ask(engine: str, member_id: str, message: str, conversation_id: str | None = None):
     """Call whichever agent engine is selected."""
     if engine == "langgraph":

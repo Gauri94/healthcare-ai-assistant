@@ -30,6 +30,7 @@ from openai.types.chat import ChatCompletionMessageFunctionToolCall
 
 from app import agent as rule_agent
 from app import privacy
+from app.audit import log_event
 from app.budget import tracker
 from app.citations import sources_sent, verify_citations
 from app.config import get_settings
@@ -282,7 +283,7 @@ async def execute_tool_calls(member_id: str, tool_calls: list,
 
 async def _fallback(member_id: str, message: str, reason: str, so_far: AgentResult | None = None) -> AgentResult:
     """Answer with the no-LLM rule-based planner (app/agent.py)."""
-    logger.warning("LLM fallback: %s", reason)
+    log_event(logger, "LLM fallback", logging.WARNING, reason=reason)  # our text or an error TYPE
     reply, calls = await rule_agent.answer(member_id, message)
     return AgentResult(reply=reply, tool_calls=calls, mode="fallback", fallback_reason=reason,
                        llm_calls=so_far.llm_calls if so_far else 0,
@@ -349,7 +350,7 @@ async def answer(member_id: str, message: str) -> AgentResult:
         result.tool_calls.extend(records)
 
     # ---- Guardrail: step limit reached without a final answer ----
-    logger.warning("Agent hit max_agent_steps=%d", s.max_agent_steps)
+    log_event(logger, "agent hit the step limit", logging.WARNING, max_steps=s.max_agent_steps)
     result.reply = ("Sorry, I couldn't finish answering that. Could you rephrase it, "
                     "or ask one thing at a time?")
     return result

@@ -12,7 +12,8 @@ goes through llm_agent.chat_completion(), and that function uses this module:
     -> the tool gets "Meera Rao"
 
 Pseudonymization is REVERSIBLE (we keep the key: placeholder -> name), unlike
-REDACTION, which deletes (step 2 redacts phone numbers: nobody needs them back).
+REDACTION, which deletes (step 2, app/redaction.py: phone numbers, names we don't
+know; nobody needs them back).
 The LLM still gets the health details it needs to answer ("MRI, knee", $1,800),
 but without who they belong to. HIPAA calls this the MINIMUM NECESSARY rule: send
 only what the task needs. And the key never leaves our server.
@@ -32,11 +33,15 @@ SECURITY: the key holds only the names the member may KNOW (access.
 identities_visible_to). If Ravi (a dependent) typed "who is PERSON_3?", nothing
 maps PERSON_3 to Arjun for Ravi, so the reply can't reveal who else is on the plan.
 
-KNOWN LIMITS: only names IN OUR DATA (the member's family). A doctor's name, a
-phone number or an email the member types still goes through: step 2 (Presidio).
-A surname alone ("Mrs. Rao") isn't replaced either. And a model that writes
-"Person 4" instead of "PERSON_4" won't be turned back: the prompt asks it to keep
-placeholders exact; only a real run shows how well it does.
+WHAT THE MEMBER TYPES (step 2): user messages are REDACTED first (app/redaction.py),
+then pseudonymized. A doctor's name, a phone number, a surname alone ("Mrs. Rao"),
+or a family name the member may not know (Ravi typing "Meera") becomes [NAME],
+[PHONE], ... Only user messages: tool results are our own data, and their names
+are the family's (handled here); their dates are needed.
+
+KNOWN LIMIT: a model that writes "Person 4" instead of "PERSON_4" won't be turned
+back: the prompt asks it to keep placeholders exact; only a real run shows how well
+it does.
 
 For interviews: "PHI stays on our side: one gateway around every LLM call swaps
 known identities for placeholders and restores them in the reply and in tool
@@ -51,7 +56,7 @@ from dataclasses import dataclass
 
 from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageFunctionToolCall
 
-from app import access
+from app import access, redaction
 
 # PERSON_ + a number, as a whole word. "PERSON_4's" matches (the ' ends the word);
 # "PERSON_41" isn't read as PERSON_4. IGNORECASE: a model may write "Person_4".
@@ -95,6 +100,12 @@ class Pseudonyms:
             return text
         return self._pattern.sub(lambda m: self._token_of[_normalize(m.group(0))], text)
 
+    def spans(self, text: str) -> list[tuple[int, int]]:
+        """Where the known names are in `text`: redaction must leave these for pseudonymize."""
+        if self._pattern is None:
+            return []
+        return [m.span() for m in self._pattern.finditer(text)]
+
     def reidentify(self, text: str, json_string: bool = False) -> str:
         """Placeholders -> real names. A placeholder outside the key is left as it is.
 
@@ -124,14 +135,24 @@ def outgoing(messages: list[dict], key: Pseudonyms) -> list[dict]:
 
     Covers the text of every message (system, user, assistant, tool) and the
     arguments of earlier tool calls, which hold real names after reidentify_message.
+    User messages are redacted first (step 2), keeping the known names for step 1:
+        Asha: "Can John Smith pick up Meera's card?"
+          redact       -> "Can [NAME] pick up Meera's card?"
+          pseudonymize -> "Can [NAME] pick up PERSON_4's card?"
+
+    SDET: plain CPU work (spaCy), no awaits, so it's an ordinary function that tests
+    call directly; chat_completion runs it in a thread so the event loop isn't blocked.
     """
     sent = []
     for message in messages:
         # PYTHON: dict(message) is a SHALLOW copy: a new dict, so changing its keys
         # doesn't touch the stored history (nested dicts are rebuilt below).
         copy = dict(message)
-        if isinstance(copy.get("content"), str):
-            copy["content"] = key.pseudonymize(copy["content"])
+        content = copy.get("content")
+        if isinstance(content, str):
+            if copy.get("role") == "user":
+                content = redaction.redact(content, keep=key.spans(content))
+            copy["content"] = key.pseudonymize(content)
         if copy.get("tool_calls"):
             copy["tool_calls"] = [
                 {**call, "function": {**call["function"],

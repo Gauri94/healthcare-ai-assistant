@@ -121,6 +121,10 @@ mental health crisis) right away.
 - Names of the member and their family appear as placeholders like PERSON_1. Write them \
 exactly like that, in replies and in tool arguments: they're turned back into the real \
 names before anyone sees them.
+- For privacy, details in the member's messages may be replaced with [NAME], [PHONE], \
+[EMAIL], [SSN], [PAYMENT_CARD], [MEMBER_ID] or [DATE_OF_BIRTH]. You don't need them: \
+the tools already know who the member is. Don't ask for them again. To refer to one, \
+describe it ("the person you mentioned"), don't write the label.
 - Reply in short, plain language a non-expert understands. Use dollar amounts from \
 the tools exactly as given.
 """
@@ -188,9 +192,10 @@ async def close_client() -> None:
 
 
 async def chat_completion(member_id: str, messages: list[dict], tools: list[dict]):
-    """The ONE function that calls the LLM, for both engines. M9 step 1: the privacy gateway.
+    """The ONE function that calls the LLM, for both engines. M9: the privacy gateway.
 
-    OUT: a pseudonymized copy of the messages (real names -> PERSON_1, ...).
+    OUT: a pseudonymized copy of the messages (real names -> PERSON_1, ...), with
+         what the member typed redacted first ([NAME], [PHONE], ...; step 2).
     IN:  placeholders -> real names in the reply and in the tool arguments.
     Everything else in the app keeps working with real names. See app/privacy.py.
     Before M9 each engine called the client itself; one shared function means a
@@ -198,9 +203,14 @@ async def chat_completion(member_id: str, messages: list[dict], tools: list[dict
     """
     s = get_settings()
     key = privacy.pseudonyms_for(member_id)
+    # CONCEPT (CPU work in async code): redaction runs spaCy, about 1.3 ms per user
+    # message, and every call re-checks the whole history. Called directly, that time
+    # blocks the event loop: every other member's request waits. asyncio.to_thread
+    # runs it in a worker thread and this request awaits it, like any other I/O.
+    sent = await asyncio.to_thread(privacy.outgoing, messages, key)
     response = await _client().chat.completions.create(
         model=s.llm_model,
-        messages=privacy.outgoing(messages, key),  # type: ignore[arg-type]  (plain dicts are fine at runtime)
+        messages=sent,  # type: ignore[arg-type]  (plain dicts are fine at runtime)
         tools=tools,   # type: ignore[arg-type]
         tool_choice="auto",          # the model decides: tools or a text answer
         temperature=0,               # CONCEPT: low randomness = consistent, factual replies

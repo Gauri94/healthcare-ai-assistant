@@ -5,6 +5,7 @@ description = "Member-facing health plan assistant: LLM agent with tools, guardr
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "en-core-web-sm",
     "fastapi[standard]>=0.165.0",
     "fastembed>=0.9.1",
     "ipykernel>=7.4.0",
@@ -14,6 +15,7 @@ dependencies = [
     "numpy>=2.5.5",
     "openai>=3.58.0",
     "pandas>=3.1.1",
+    "presidio-analyzer>=2.2.362",
     "pydantic-settings>=2.16.3",
     "rank-bm25>=0.2.2",
     "scikit-learn>=1.9.1",
@@ -31,3 +33,6 @@ testpaths = ["tests"]
 # pytest-asyncio: run `async def test_...` functions automatically, no decorator needed.
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.uv.sources]
+en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }

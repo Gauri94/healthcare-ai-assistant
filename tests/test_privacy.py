@@ -65,7 +65,7 @@ def test_placeholders_become_names(text, expected):
 def test_a_dependent_cant_unmask_someone_they_may_not_see():
     ravi = pseudonyms_for(RAVI)
     assert ravi.reidentify("who is PERSON_3?") == "who is PERSON_3?"  # Arjun stays hidden
-    assert ravi.pseudonymize("Asha and Meera") == "PERSON_1 and Meera"  # Meera isn't in Ravi's key (step 2)
+    assert ravi.pseudonymize("Asha and Meera") == "PERSON_1 and Meera"  # not in Ravi's key (redaction: [NAME])
 
 
 def test_a_shared_first_name_is_ambiguous_so_only_full_names_are_replaced():

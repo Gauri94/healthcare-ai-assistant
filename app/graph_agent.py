@@ -21,10 +21,15 @@ Our graph:
     START -> call_model --(tool calls?)--> run_tools --(steps left?)--> call_model ...
                  |                              |
                  +--(text answer / fallback)--> END     +--(step limit)--> step_limit -> END
+                                                |
+                                                +--(an action to confirm)--> confirm_action -> END
+                                                                              (PAUSES here until
+                                                                               the member answers)
 
 Print it as a diagram:   uv run python -m scripts.show_graph
 """
 
+import asyncio
 import logging
 import operator
 import uuid
@@ -34,19 +39,25 @@ from typing import Annotated, Literal, TypedDict
 import openai
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
 from openai.types.chat import ChatCompletionMessageFunctionToolCall
 
+from app import actions
 from app.budget import tracker
 from app.citations import sources_sent, verify_citations
 from app.config import get_settings
 from app.llm_agent import SYSTEM_PROMPT, AgentResult, _client, _fallback, execute_tool_calls
-from app.schemas import Citation, ToolCall
-from app.tool_specs import TOOL_SPECS
+from app.schemas import Citation, PendingAction, ToolCall
+from app.tool_specs import TOOL_SPECS, WRITE_TOOLS
+from app.tools import ToolError
 
 logger = logging.getLogger(__name__)
 
 STEP_LIMIT_REPLY = ("Sorry, I couldn't finish answering that. Could you rephrase it, "
                     "or ask one thing at a time?")
+# M12 step 6: fixed texts, written by code, for the confirmation flow.
+CANCELLED_REPLY = "OK, I haven't ordered anything."
+NOT_CONFIRMED_NOTE = "(The request above wasn't confirmed, so nothing was ordered.)"
 
 
 # =============================================================================
@@ -71,6 +82,9 @@ class AgentState(TypedDict):
     reply: str                  # the final answer text for this turn
     citations: list[dict]       # M8 5d: verified sources for this turn's reply (as dicts, like turn_tool_calls)
     unverified_citations: list[str]  # M8 5d: IDs removed from this turn's reply
+    # M12 step 6: {"action_id", "proposals", "summary"} while waiting for the member's
+    # confirmation; None otherwise. Saved by the checkpointer, so it survives the pause.
+    pending_action: dict | None
 
 
 # =============================================================================
@@ -153,12 +167,61 @@ async def run_tools(state: AgentState) -> dict:
     tool_calls = [ChatCompletionMessageFunctionToolCall.model_validate(tc)
                   for tc in last.get("tool_calls", []) if tc.get("type") == "function"]
 
-    tool_messages, records = await execute_tool_calls(state["member_id"], tool_calls)
-    return {
+    # allow_write=True: this engine can pause for confirmation (confirm_action below).
+    tool_messages, records = await execute_tool_calls(state["member_id"], tool_calls, allow_write=True)
+    update: dict = {
         "messages": tool_messages,  # appended (reducer)
         # Stored as plain dicts so the checkpointer can save them easily.
         "turn_tool_calls": state["turn_tool_calls"] + [r.model_dump() for r in records],
     }
+    # M12 step 6: did a write tool PREPARE something? Then collect the proposals into
+    # ONE pending action with ONE new action_id ("cards for me and Meera" = one
+    # confirmation for both). The tool messages already went to the history, so the
+    # model can see later what was proposed.
+    proposals: list[dict] = []
+    for r in records:
+        if r.ok and r.name in WRITE_TOOLS and r.result and r.result.get("status") == "needs_confirmation" \
+                and r.result not in proposals:  # the same card asked for twice -> once
+            proposals.append(r.result)
+    if proposals:
+        items = [p["summary"] for p in proposals]
+        summary = (f"Order {items[0]}." if len(items) == 1
+                   else "Order:\n" + "\n".join(f"- {item}" for item in items))
+        update["pending_action"] = {"action_id": actions.new_action_id(),
+                                    "proposals": proposals, "summary": summary}
+    return update
+
+
+async def confirm_action(state: AgentState) -> dict:
+    """NODE: PAUSE until the member confirms or cancels, then (maybe) act.
+
+    CONCEPT (HUMAN-IN-THE-LOOP with interrupt): interrupt(value) stops the graph here.
+    The checkpointer saves the whole state, ainvoke returns with "__interrupt__", and
+    the API sends `value` to the member's app. Minutes later, POST /chat/confirm
+    resumes the SAME thread with Command(resume={"approved": ...}); interrupt() then
+    RETURNS that value and the node carries on. Nothing is held in memory meanwhile:
+    with a database checkpointer, the resume could even land on another server.
+
+    GOTCHA (measured on our LangGraph version): on resume, LangGraph runs this node
+    AGAIN FROM ITS FIRST LINE, and interrupt() returns the answer the second time.
+    So nothing before interrupt() may change anything (it would happen twice), and
+    the order is placed AFTER it, by an idempotent function anyway.
+    """
+    pending = state["pending_action"]
+    assert pending is not None  # after_tools routes here only when it's set
+    decision = interrupt({"action_id": pending["action_id"], "summary": pending["summary"]})
+
+    # `is True`, not just truthy: only OUR confirm endpoint resumes, with a real bool.
+    if isinstance(decision, dict) and decision.get("approved") is True:
+        outcomes = actions.place_id_card_orders(state["member_id"], pending["action_id"],
+                                                pending["proposals"])
+        reply = actions.describe(outcomes)
+    else:
+        reply = CANCELLED_REPLY
+    # The reply is written by CODE: exact order IDs, no LLM call (no cost, no paraphrase).
+    # It goes into the history too, so the next turn's model knows what happened.
+    return {"messages": [{"role": "assistant", "content": reply}], "reply": reply,
+            "pending_action": None}
 
 
 async def step_limit(state: AgentState) -> dict:
@@ -185,7 +248,9 @@ def after_model(state: AgentState) -> Literal["run_tools", "__end__"]:
     return "__end__"  # a plain text answer: done
 
 
-def after_tools(state: AgentState) -> Literal["call_model", "step_limit"]:
+def after_tools(state: AgentState) -> Literal["confirm_action", "call_model", "step_limit"]:
+    if state["pending_action"]:
+        return "confirm_action"  # M12 step 6: the member must answer before anything else
     if state["steps"] >= get_settings().max_agent_steps:
         return "step_limit"
     return "call_model"  # let the LLM read the tool results
@@ -201,11 +266,13 @@ def build_graph():
     builder.add_node("call_model", call_model)
     builder.add_node("run_tools", run_tools)
     builder.add_node("step_limit", step_limit)
+    builder.add_node("confirm_action", confirm_action)  # M12 step 6
 
     builder.add_edge(START, "call_model")                    # always start by asking the LLM
     builder.add_conditional_edges("call_model", after_model)  # tools, or done?
     builder.add_conditional_edges("run_tools", after_tools)   # back to the LLM, or stop?
     builder.add_edge("step_limit", END)
+    builder.add_edge("confirm_action", END)  # after the member's answer, the turn is over
 
     # CONCEPT (CHECKPOINTER): saves the state after every node, keyed by thread_id.
     # InMemorySaver keeps it in this process's memory: lost on restart, and not
@@ -228,16 +295,17 @@ async def answer(member_id: str, message: str, conversation_id: str | None = Non
         return result
 
     graph = build_graph()
-    # CONCEPT (THREADS): the checkpointer keys saved state by thread_id.
-    # SECURITY: we put the member_id INSIDE the thread_id. If member M123 sends
-    # M456's conversation_id, they get "M123:<id>", a different (empty) thread,
-    # never M456's history. The member can choose the conversation, never the owner.
-    config = {
-        "configurable": {"thread_id": f"{member_id}:{conversation_id}"},
-        # CONCEPT: recursion_limit = max node runs per invocation. LangGraph's own
-        # backstop against infinite loops, on top of our max_agent_steps check.
-        "recursion_limit": s.max_agent_steps * 2 + 5,
-    }
+    config = _config(member_id, conversation_id)
+
+    # M12 step 6: a NEW message while an action waits for confirmation means the member
+    # moved on. Close the pending action as if confirm_action had run (as_node), with a
+    # note in the history. Without this, LangGraph would start the new turn from START
+    # and leave a tool call that never got its answer, and a stale confirm button
+    # would still work. (Measured: new input on a paused thread restarts from START.)
+    snapshot = await graph.aget_state(config)  # type: ignore[arg-type]
+    if snapshot.next:  # non-empty only while paused: every other run ends at END
+        await graph.aupdate_state(config, {"messages": [{"role": "assistant", "content": NOT_CONFIRMED_NOTE}],  # type: ignore[arg-type]
+                                           "pending_action": None}, as_node="confirm_action")
 
     # The input for this turn: the new user message is APPENDED to the saved history
     # (reducer), and the per-turn fields are RESET (no reducer, so replaced).
@@ -251,12 +319,25 @@ async def answer(member_id: str, message: str, conversation_id: str | None = Non
         "reply": "",
         "citations": [],
         "unverified_citations": [],
+        "pending_action": None,
     }
     # CONCEPT: ainvoke runs the graph from START until it reaches END, then returns
     # the final state. (astream would yield each step as it happens: useful for M4.)
     final = await graph.ainvoke(turn_input, config)  # type: ignore[arg-type]
 
-    if final["fallback_reason"]:
+    if final.get("__interrupt__"):
+        # M12 step 6: PAUSED in confirm_action. The reply is written by CODE from the
+        # exact proposal, so what the member reads is what will run if they confirm.
+        pending = final["pending_action"]
+        result = AgentResult(
+            reply=f"Please confirm before I place this order.\n{pending['summary']}\n"
+                  f"Nothing is ordered until you confirm.",
+            tool_calls=[ToolCall(**tc) for tc in final["turn_tool_calls"]],
+            llm_calls=final["steps"],
+            cost_usd=final["turn_cost"],
+            pending_action=PendingAction(action_id=pending["action_id"], summary=pending["summary"]),
+        )
+    elif final["fallback_reason"]:
         result = await _fallback(member_id, message, final["fallback_reason"])
         result.cost_usd = final["turn_cost"]
         # CONCEPT: update_state writes into a thread's saved state from OUTSIDE the
@@ -274,3 +355,53 @@ async def answer(member_id: str, message: str, conversation_id: str | None = Non
         )
     result.conversation_id = conversation_id
     return result
+
+
+def _config(member_id: str, conversation_id: str) -> dict:
+    s = get_settings()
+    # CONCEPT (THREADS): the checkpointer keys saved state by thread_id.
+    # SECURITY: we put the member_id INSIDE the thread_id. If member M123 sends
+    # M456's conversation_id, they get "M123:<id>", a different (empty) thread,
+    # never M456's history. The member can choose the conversation, never the owner.
+    # The same goes for confirming: M123 can never resume M456's paused action.
+    return {
+        "configurable": {"thread_id": f"{member_id}:{conversation_id}"},
+        # CONCEPT: recursion_limit = max node runs per invocation. LangGraph's own
+        # backstop against infinite loops, on top of our max_agent_steps check.
+        "recursion_limit": s.max_agent_steps * 2 + 5,
+    }
+
+
+# M12 step 6. CONCEPT (IDEMPOTENT ENDPOINT): the answer to each confirmation is stored
+# under (member, action_id). A second confirm, from a double-click or a client retry
+# after a timeout, gets the SAME answer back and runs nothing. action_id is the
+# IDEMPOTENCY KEY (like Stripe's Idempotency-Key header, but issued by our server).
+# The lock makes "already answered? if not, run" one step: without it, two confirms
+# arriving together could both see "not yet". (The orders themselves are also keyed
+# by action_id in app/actions.py: a second layer, the one a database would enforce.)
+# In memory, like the checkpointer: production keeps both in a shared database.
+_confirm_lock = asyncio.Lock()
+_confirmed: dict[tuple[str, str], AgentResult] = {}
+
+
+async def confirm(member_id: str, conversation_id: str, action_id: str, approve: bool) -> AgentResult:
+    """Resume a paused conversation with the member's answer (POST /chat/confirm)."""
+    graph = build_graph()
+    config = _config(member_id, conversation_id)
+    async with _confirm_lock:
+        done = _confirmed.get((member_id, action_id))
+        if done is not None:
+            return done  # already answered: same reply, nothing runs again
+
+        snapshot = await graph.aget_state(config)  # type: ignore[arg-type]
+        pending = snapshot.values.get("pending_action") if snapshot.next else None
+        if pending is None or pending["action_id"] != action_id:
+            # Unknown, stale (replaced by a newer message) or another member's action.
+            # 409 Conflict: the request is valid, but not for the conversation's state.
+            raise ToolError("That request isn't waiting for confirmation. It may have been "
+                            "replaced by a newer message.", status_code=409)
+
+        final = await graph.ainvoke(Command(resume={"approved": approve}), config)  # type: ignore[arg-type]
+        result = AgentResult(reply=final["reply"], mode="action", conversation_id=conversation_id)
+        _confirmed[(member_id, action_id)] = result
+        return result

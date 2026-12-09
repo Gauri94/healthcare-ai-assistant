@@ -139,3 +139,42 @@ def test_chat_returns_verified_citations_and_logs_only_a_count_of_removed_ones(c
     assert f"unverified citations removed: count=1 request_id={data['request_id']}" in caplog.text
     # PRIVACY: the invented ID (model-written text) stays out of the logs.
     assert "acupuncture" not in caplog.text.lower()
+
+
+# ---- M12 step 6: confirming an action over HTTP ----
+
+def test_a_card_request_is_confirmed_through_its_own_endpoint(client, fake_llm, caplog):
+    fake_llm.script = [tool_reply(("request_id_card", {"card": "dental"}))]
+    first = client.post("/chat", headers=ASHA, json={"message": "I lost my dental card"}).json()
+    pending = first["pending_action"]
+    assert pending["summary"] == ("Order a replacement dental ID card (DENTAL-PPO) for Asha Rao, "
+                                  "mailed to the address on file.")
+    answer = {"conversation_id": first["conversation_id"], "action_id": pending["action_id"], "approve": True}
+
+    with caplog.at_level(logging.INFO, logger="app.main"):
+        done = client.post("/chat/confirm", headers=ASHA, json=answer)
+    assert done.status_code == 200
+    assert done.json()["reply"].startswith("Done: I ordered a replacement dental ID card (DENTAL-PPO)")
+    assert (done.json()["mode"], done.json()["pending_action"]) == ("action", None)
+    # Audit line: who decided what, by IDs. No names or card details in the log.
+    assert f"action answered: approve=True action_id={pending['action_id']}" in caplog.text
+    assert "Asha" not in caplog.text and "dental" not in caplog.text
+
+    # A retry gets the same answer (idempotent), not a second order.
+    assert client.post("/chat/confirm", headers=ASHA, json=answer).json()["reply"] == done.json()["reply"]
+
+
+@pytest.mark.parametrize("body, status", [
+    ({"conversation_id": "c1", "action_id": "f" * 32, "approve": True}, 409),   # nothing waiting
+    ({"conversation_id": "c1", "action_id": "not-an-id", "approve": True}, 422),
+    ({"conversation_id": "c1", "action_id": "f" * 32, "approve": "yes"}, 422),  # a real bool only
+    ({"conversation_id": "c1", "action_id": "f" * 32, "approve": 1}, 422),
+    ({"conversation_id": "c1", "action_id": "f" * 32, "approve": True, "member_id": "M456"}, 422),
+])
+def test_confirm_refuses_bad_or_unknown_answers(client, body, status):
+    assert client.post("/chat/confirm", headers=ASHA, json=body).status_code == status
+
+
+def test_confirm_needs_a_login(client):
+    body = {"conversation_id": "c1", "action_id": "f" * 32, "approve": True}
+    assert client.post("/chat/confirm", json=body).status_code == 401

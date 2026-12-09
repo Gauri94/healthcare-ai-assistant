@@ -23,7 +23,7 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 
 | Path | What it does |
 |---|---|
-| `app/main.py` | FastAPI app: `/chat`, direct tool endpoints, `/health`, error handling |
+| `app/main.py` | FastAPI app: `/chat`, `/chat/confirm`, direct tool endpoints, `/health`, error handling |
 | `app/safety.py` | Two-level emergency safety layer: rules (hard block, fixed 911 / 988 reply) and a trained classifier (soft flag, safety note on top of the answer) |
 | `app/policy_search.py` | Document search for RAG: one chunk per section, BM25 keyword search and embedding (meaning) search, over only the member's own plans plus shared documents |
 | `app/embeddings.py` | Local embedding model (bge-small-en-v1.5 via fastembed): text → 384 numbers, so member questions never leave the server |
@@ -40,6 +40,7 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 | `app/eligibility.py` | Which plan covers a member on a given date: enrollment dates plus the age-26 rule for children |
 | `app/clock.py` | The one source of today's date (replaced by a fixed date in tests and evals), and birthday arithmetic |
 | `app/accumulators.py` | Deductible and out-of-pocket maximum left, for the member and the family, in the plan year |
+| `app/actions.py` | Write actions: prepare a replacement ID card order (no effects), place it once per confirmation |
 | `scripts/try_tools.py` | Async demos: `gather`, timeouts, partial failure, the blocking trap |
 | `scripts/show_graph.py` | Prints the LangGraph agent as a Mermaid diagram |
 | `scripts/eval_emergency_rules.py` | Confusion matrix, recall and precision of the emergency rules on labeled data |
@@ -57,7 +58,7 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 uv run pytest -q
 ```
 
-The suite has about 375 tests and runs in about 3 seconds, with no LLM cost. The first run downloads the embedding model (64 MB, into `~/.cache/fastembed`); after that it needs no network. A scripted **fake LLM** forces situations that are hard to trigger with a real model, and the tests check that the code still holds:
+The suite has about 420 tests and runs in about 3 seconds, with no LLM cost. The first run downloads the embedding model (64 MB, into `~/.cache/fastembed`); after that it needs no network. A scripted **fake LLM** forces situations that are hard to trigger with a real model, and the tests check that the code still holds:
 
 | Area | Examples |
 |---|---|
@@ -105,7 +106,7 @@ Known limitations:
 | M5 | Test suite | Async tests, fake LLM, security, guardrail and concurrency tests | Done |
 | M6 | Emergency detector | Rules + classifier, threshold tuned for a recall target, fixed safety reply | Done: two-level safety layer, recall 43% → 98% (cross-validated) |
 | M8 | Policy RAG | Hybrid search (BM25 + embeddings), citations checked in code, abstention | Done: on 35 labeled questions, recall@3 went 0.57 (BM25) → 0.69 (stopwords removed) → 0.94 (embeddings) → 0.97 (hybrid, weighted score fusion; RRF measured lower at 0.91); members' own words 0.25 → 0.95. Abstention: off-topic questions get no results (6 of 6 caught, 0 of 35 real questions blocked); near-miss questions are left to the LLM. Search is an agent tool (`search_plan_documents`) with a grounded prompt; every [source_id] citation is verified in code against the sections the model was sent (unverified ones removed and counted), and the API returns the verified sources. Reranker skipped: recall@3 is 0.97, so at most 1 question of headroom |
-| M12 | Health plan domain | Subscriber and dependents, minor vs adult claim privacy, coverage types and eligibility, accumulators (individual and family), ID card request with confirmation, member data in JSON | In progress: member, claims and coverage data in JSON, validated at startup (bad files refused with the file and field named); families: a subscriber with dependents, each with their own login and enrollment, and `get_my_coverage` (only the subscriber sees the family); claim privacy by relationship and age (the subscriber sees a dependent's claims under 18, or an adult dependent's with written permission), one rule for every path, tested on a pinned date; eligibility by date: each enrollment has start and end dates, children are covered until the day before they turn 26, and coverage answers, document search and `get_my_coverage` all use the plan active on that day (Ben moves from SILVER-HMO to GOLD-PPO on 2027-01-01); accumulators: deductible and out-of-pocket maximum per person, per plan, per plan year, with family limits on family coverage (what's left is the smaller of the person's and the family's remainder), checked against the plan documents by a test |
+| M12 | Health plan domain | Subscriber and dependents, minor vs adult claim privacy, coverage types and eligibility, accumulators (individual and family), ID card request with confirmation, member data in JSON | Done: member, claims and coverage data in JSON, validated at startup (bad files refused with the file and field named); families: a subscriber with dependents, each with their own login and enrollment, and `get_my_coverage` (only the subscriber sees the family); claim privacy by relationship and age (the subscriber sees a dependent's claims under 18, or an adult dependent's with written permission), one rule for every path, tested on a pinned date; eligibility by date: each enrollment has start and end dates, children are covered until the day before they turn 26, and coverage answers, document search and `get_my_coverage` all use the plan active on that day (Ben moves from SILVER-HMO to GOLD-PPO on 2027-01-01); accumulators: deductible and out-of-pocket maximum per person, per plan, per plan year, with family limits on family coverage (what's left is the smaller of the person's and the family's remainder), checked against the plan documents by a test; replacement ID cards, the first write action: the agent only prepares the order, the conversation pauses (LangGraph interrupt), the member confirms through a separate endpoint, and the order is placed once per confirmation (idempotent) after being checked again |
 | M10 | Evals and CI gate | Golden set (about 50 cases to start), LLM-judge rubric, GitHub Actions blocks regressions | |
 | M11 | Deploy | Docker, hosted demo, rate limiting | |
 

@@ -32,8 +32,8 @@ from app import agent as rule_agent
 from app.budget import tracker
 from app.citations import sources_sent, verify_citations
 from app.config import get_settings
-from app.schemas import Citation, ToolCall
-from app.tool_specs import TOOL_SPECS, parse_tool_call, run_llm_tool_call
+from app.schemas import Citation, PendingAction, ToolCall
+from app.tool_specs import READ_ONLY_TOOL_SPECS, WRITE_TOOLS, parse_tool_call, run_llm_tool_call
 from app.tools import ToolError, run_tool
 
 # CONCEPT (observability): use the logging module, not print. Logs get levels
@@ -83,8 +83,8 @@ logger = logging.getLogger(__name__)
 #     in a real run (scripts/try_policy_agent.py).
 SYSTEM_PROMPT = """\
 You are a helpful assistant for members of a US health insurance plan.
-You help with: claim status, the member's deductible, and what their plan covers and \
-how it works (benefits, costs, rules, programs).
+You help with: claim status, the member's deductible, what their plan covers and \
+how it works (benefits, costs, rules, programs), and replacement ID cards.
 
 Rules:
 - Use the tools for every fact. Never guess or invent numbers, dates, statuses or \
@@ -93,6 +93,9 @@ coverage, and never answer plan questions from general knowledge: every plan is 
   - Claims (the member's own, or a family member's the member may see) and the \
 member's deductible or out-of-pocket maximum: get_claim_status, get_deductible.
   - Which plans the member is enrolled in, or who is covered on the plan: get_my_coverage.
+  - A new or replacement physical ID card: request_id_card. It only prepares the order; \
+the app asks the member to confirm. Never say a card was ordered unless a later message \
+says so.
   - A procedure with a CPT code the member gave or confirmed: check_coverage.
   - Any other question about what the plan covers, what it costs or how it works \
 ("Is IVF covered?", "How do I add my newborn?"): search_plan_documents. Don't ask for a \
@@ -135,6 +138,8 @@ class AgentResult:
     # were removed from the reply (main.py logs their COUNT; tests check the IDs).
     citations: list[Citation] = field(default_factory=list)
     unverified_citations: list[str] = field(default_factory=list)
+    # M12 step 6: set when the turn ends waiting for the member to confirm an action.
+    pending_action: PendingAction | None = None
 
 
 # PYTHON: @lru_cache on a no-argument function = the body runs ONCE, and every later
@@ -178,12 +183,16 @@ async def close_client() -> None:
         _client.cache_clear()
 
 
-async def execute_tool_calls(member_id: str, tool_calls: list) -> tuple[list[dict], list[ToolCall]]:
+async def execute_tool_calls(member_id: str, tool_calls: list,
+                             allow_write: bool = False) -> tuple[list[dict], list[ToolCall]]:
     """Validate and run the tool calls from one LLM reply.
 
     Returns (tool_messages to send back to the LLM, ToolCall records for the API).
     Used by BOTH engines (this loop and app/graph_agent.py), so validation, auth and
     timeouts are identical whichever engine runs.
+    M12 step 6: allow_write=True only from the LangGraph engine, which can pause for
+    the member's confirmation. The default refuses write tools: SAFE BY DEFAULT, so a
+    new caller can't run one by forgetting an argument.
     """
     # Validate every call first (untrusted LLM output), then run the valid ones.
     # PYTHON: a list of (tool_call, args_or_error) pairs.
@@ -202,6 +211,10 @@ async def execute_tool_calls(member_id: str, tool_calls: list) -> tuple[list[dic
     async def _run(tc, args_or_err):
         if isinstance(args_or_err, ToolError):
             raise args_or_err  # invalid call: report the validation error as its result
+        if tc.function.name in WRITE_TOOLS and not allow_write:
+            # The model asked for a tool it wasn't offered (models do invent calls).
+            raise ToolError("Ordering needs the member's confirmation, which isn't available "
+                            "here. The member can request a card in the member app or portal.")
         return await run_tool(run_llm_tool_call(member_id, tc.function.name, args_or_err))
 
     outcomes = await asyncio.gather(*(_run(tc, a) for tc, a in validated), return_exceptions=True)
@@ -259,7 +272,7 @@ async def answer(member_id: str, message: str) -> AgentResult:
             response = await _client().chat.completions.create(
                 model=s.llm_model,
                 messages=messages,  # type: ignore[arg-type]  (plain dicts are fine at runtime)
-                tools=TOOL_SPECS,   # type: ignore[arg-type]
+                tools=READ_ONLY_TOOL_SPECS,  # type: ignore[arg-type]  (M12 step 6: no write tools here)
                 tool_choice="auto",          # the model decides: tools or a text answer
                 temperature=0,               # CONCEPT: low randomness = consistent, factual replies
                 max_tokens=s.llm_max_tokens,

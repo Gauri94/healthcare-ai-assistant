@@ -15,6 +15,7 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from app.actions import request_id_card
 from app.tools import (
     MAX_QUERY_CHARS, ToolError, check_coverage, get_claim_status, get_deductible,
     get_my_coverage, search_plan_documents,
@@ -117,7 +118,41 @@ TOOL_SPECS: list[dict[str, Any]] = [
             },
         },
     },
+    # M12 step 6: the first WRITE tool. Its description says it only PREPARES, so the
+    # model doesn't tell the member "your card is on its way" (code says that, after
+    # the member confirms). `person` is a NAME, not a member_id: code resolves it only
+    # inside the logged-in member's family and checks permission (app/actions.py).
+    {
+        "type": "function",
+        "function": {
+            "name": "request_id_card",
+            "description": "Prepare an order for a replacement physical ID card (medical, dental or "
+                           "vision), mailed to the address on file. This only PREPARES the order: "
+                           "the app then asks the member to confirm, and nothing is ordered until "
+                           "they do. Use it when the member asks for a new or replacement card. "
+                           "Leave person out for the member's own card; the subscriber can name a "
+                           "family member on the plan.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "card": {"type": "string", "enum": ["medical", "dental", "vision"],
+                             "description": "Which plan's card."},
+                    "person": {"type": "string", "maxLength": 60,
+                               "description": "First name of the family member the card is for, "
+                                              "if not the member themselves."},
+                },
+                "required": ["card"],
+            },
+        },
+    },
 ]
+
+# M12 step 6. CONCEPT (READ vs WRITE tools): a write tool needs the member's
+# confirmation, which needs a conversation that can PAUSE and RESUME. Only the
+# LangGraph engine has that (checkpointer + interrupt), so the hand-written loop,
+# which forgets everything after each request, gets the read-only list.
+WRITE_TOOLS = frozenset({"request_id_card"})
+READ_ONLY_TOOL_SPECS = [t for t in TOOL_SPECS if t["function"]["name"] not in WRITE_TOOLS]
 
 # PYTHON: Callable[..., Awaitable[dict]] = "any function that, when called, returns
 # something you can await that gives a dict", i.e. our async tools.
@@ -129,6 +164,7 @@ _TOOL_FUNCTIONS: dict[str, Callable[..., Awaitable[dict]]] = {
     "check_coverage": check_coverage,
     "get_my_coverage": get_my_coverage,
     "search_plan_documents": search_plan_documents,
+    "request_id_card": request_id_card,  # PREPARES only (M12 step 6)
 }
 
 

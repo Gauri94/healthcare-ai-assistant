@@ -66,3 +66,20 @@ def can_view_claims(viewer_id: str, patient_id: str, on: date) -> bool:
     if age_on(patient.date_of_birth, on) < ADULT_AGE:
         return True
     return patient.shares_claims_with_subscriber
+
+
+def can_order_card_for(requester_id: str, person_id: str) -> bool:
+    """May `requester_id` order a replacement ID card for `person_id`? (M12 step 6)
+
+    Yourself, always. Anyone in your family, if you're the SUBSCRIBER. A card shows
+    ENROLLMENT (name, member ID, plan), the subscriber's business since step 2, and
+    it's mailed to the subscriber's address anyway. No age rule: a card is not
+    health data, unlike a claim. A dependent (Ravi) may order only their own.
+    """
+    if requester_id == person_id:
+        return True
+    requester = data.MEMBERS.get(requester_id)
+    person = data.MEMBERS.get(person_id)
+    if requester is None or person is None:
+        return False
+    return requester.relationship == "self" and requester.subscriber_id == person.subscriber_id

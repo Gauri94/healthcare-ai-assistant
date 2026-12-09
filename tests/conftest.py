@@ -20,6 +20,7 @@ attributes or environment variables during one test. Everything is restored
 automatically afterwards, so tests can't leak changes into each other.
 """
 
+import asyncio
 import copy
 import json
 from collections.abc import Callable
@@ -29,7 +30,7 @@ from functools import lru_cache
 import pytest
 from openai.types.chat import ChatCompletion
 
-from app import budget, clock, config, graph_agent, llm_agent, tools
+from app import actions, budget, clock, config, graph_agent, llm_agent, tools
 
 ASHA = {"Authorization": "Bearer token-asha"}  # member M123
 BEN = {"Authorization": "Bearer token-ben"}    # member M456
@@ -77,6 +78,7 @@ class FakeLLM:
         self.script: list[ChatCompletion | Exception] = []  # replies, returned in order
         self.default: Callable[[], ChatCompletion] | None = None  # used once the script runs out
         self.requests: list[list[dict]] = []  # the messages the agent sent on each call
+        self.tools_offered: list[list[str]] = []  # M12 step 6: tool names offered on each call
         # PYTHON: a tiny trick so `fake.chat.completions.create` works: both
         # attributes just point back at this same object.
         self.chat = self
@@ -85,6 +87,7 @@ class FakeLLM:
     async def create(self, *, messages, **kwargs) -> ChatCompletion:
         # deepcopy: record exactly what was sent, even if the agent mutates the list later.
         self.requests.append(copy.deepcopy(list(messages)))
+        self.tools_offered.append([t["function"]["name"] for t in kwargs.get("tools") or []])
         if self.script:
             reply = self.script.pop(0)
         elif self.default:
@@ -132,6 +135,11 @@ def isolated_app(monkeypatch):
     # Fresh spend total and fresh LangGraph memory for every test.
     monkeypatch.setattr(budget.tracker, "_spent_usd", 0.0)
     graph_agent.build_graph.cache_clear()
+    # M12 step 6: no orders and no answered confirmations carried between tests. A new
+    # Lock too: an asyncio.Lock that once had to wait is tied to that test's event loop.
+    monkeypatch.setattr(actions, "_orders", {})
+    monkeypatch.setattr(graph_agent, "_confirmed", {})
+    monkeypatch.setattr(graph_agent, "_confirm_lock", asyncio.Lock())
 
     yield  # ---- the test runs here ----
 

@@ -21,7 +21,7 @@ from app import graph_agent, llm_agent, policy_search
 from app.auth import CurrentMember
 from app.config import get_settings
 from app.safety import SAFETY_NOTE, check_emergency, classify_emergency, load_classifier
-from app.schemas import ChatRequest, ChatResponse, ClaimOut, CoverageOut, DeductibleOut
+from app.schemas import ChatRequest, ChatResponse, ClaimOut, ConfirmRequest, CoverageOut, DeductibleOut
 from app.tools import ToolError, check_coverage, get_claim_status, get_deductible, run_tool
 
 # Show INFO-level logs (e.g. "LLM fallback: ...") in the terminal.
@@ -207,4 +207,22 @@ async def chat(body: ChatRequest, member_id: CurrentMember) -> ChatResponse:
         cost_usd=round(result.cost_usd, 6),
         conversation_id=result.conversation_id,
         request_id=request_id,
+        pending_action=result.pending_action,  # M12 step 6: set = waiting for Confirm / Cancel
     )
+
+
+# ---- M12 step 6: the member's answer to a pending action ----
+# CONCEPT: a SEPARATE endpoint, not a chat message. "yes" typed in the chat would be
+# text for the LLM to interpret (and a prompt injection could produce it); a button
+# press arriving here is a structured, authenticated decision. No LLM call: the
+# graph resumes, code places the order (or not) and writes the reply.
+# Errors: 422 bad body, 401 no token, 409 nothing waiting with that action_id.
+@app.post("/chat/confirm", response_model=ChatResponse)
+async def confirm_action(body: ConfirmRequest, member_id: CurrentMember) -> ChatResponse:
+    request_id = str(uuid.uuid4())
+    result = await graph_agent.confirm(member_id, body.conversation_id, body.action_id, body.approve)
+    # Audit log: WHO decided WHAT, by IDs only (no names, no card details).
+    logger.info("action answered: approve=%s action_id=%s request_id=%s",
+                body.approve, body.action_id, request_id)
+    return ChatResponse(reply=result.reply, tool_calls=[], mode=result.mode, cost_usd=0.0,
+                        conversation_id=body.conversation_id, request_id=request_id)

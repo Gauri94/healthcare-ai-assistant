@@ -63,6 +63,16 @@ class Citation(BaseModel):
     section: str    # "Prescription drugs": the section title, readable by a member
 
 
+class PendingAction(BaseModel):
+    """An action waiting for the member's confirmation (M12 step 6).
+
+    A client shows `summary` with Confirm / Cancel buttons and sends the answer to
+    POST /chat/confirm with this action_id and the conversation_id.
+    """
+    action_id: str  # server-issued, one per confirmation; also the idempotency key
+    summary: str    # written by CODE from the exact proposal that will run
+
+
 class ChatResponse(BaseModel):
     reply: str
     tool_calls: list[ToolCall]
@@ -95,6 +105,24 @@ class ChatResponse(BaseModel):
     # CONCEPT (observability): a unique ID per request. It goes in logs and traces
     # too, so when a member reports a bad answer, support can find the exact request.
     request_id: str
+    # M12 step 6: set when the assistant prepared an action that needs the member's
+    # confirmation (a replacement ID card). Nothing has happened yet.
+    pending_action: PendingAction | None = None
+
+
+class ConfirmRequest(BaseModel):
+    """The member's answer to a pending action (M12 step 6). POST /chat/confirm.
+
+    SECURITY: a STRUCTURED yes/no from the member's app, sent with their own login.
+    Not chat text: the LLM never decides whether the member said yes.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    conversation_id: str = Field(max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    action_id: str = Field(pattern=r"^[0-9a-f]{32}$")  # exactly what new_action_id() makes
+    # strict: only JSON true or false. Pydantic's default (lax) mode would turn "yes",
+    # "on", "1" or 1 into True. A decision to place an order must be explicit.
+    approve: bool = Field(strict=True)
 
 
 # ---- Response models for the direct (non-chat) endpoints ----

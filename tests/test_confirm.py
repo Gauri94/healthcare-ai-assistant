@@ -163,7 +163,10 @@ async def test_the_next_turn_sees_what_was_ordered(fake_llm):
     done = await graph_agent.confirm(ASHA, "c1", pending.action_id, approve=True)
     fake_llm.script.append(text_reply("It's on its way."))
     await graph_agent.answer(ASHA, "when will it arrive?", "c1")
-    assert {"role": "assistant", "content": done.reply} in fake_llm.requests[1]
+    # M9 step 1: the code-written reply is in the history with the real name, and the
+    # privacy gateway sends it to the model with the placeholder.
+    assert "Meera Rao" in done.reply
+    assert {"role": "assistant", "content": done.reply.replace("Meera Rao", "PERSON_4")} in fake_llm.requests[1]
 
 
 # ---- Several proposals, and proposals mixed with reads ----

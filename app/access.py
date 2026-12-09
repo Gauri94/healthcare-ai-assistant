@@ -68,6 +68,21 @@ def can_view_claims(viewer_id: str, patient_id: str, on: date) -> bool:
     return patient.shares_claims_with_subscriber
 
 
+def identities_visible_to(member_id: str) -> list[data.Member]:
+    """Whose NAMES may this member know? (M9 step 1, the same rule as get_my_coverage.)
+
+    The subscriber: the whole family. A dependent: the subscriber (whose name is on
+    their ID card) and themselves, nobody else. Unknown member: nobody.
+    Asha -> [Asha, Ravi, Arjun, Meera]   Ravi -> [Asha, Ravi]   Ben -> [Ben]
+    """
+    if member_id not in data.MEMBERS:
+        return []
+    family = data.family_of(member_id)  # subscriber first
+    if family[0].member_id == member_id:
+        return family
+    return [family[0], data.MEMBERS[member_id]]
+
+
 def can_order_card_for(requester_id: str, person_id: str) -> bool:
     """May `requester_id` order a replacement ID card for `person_id`? (M12 step 6)
 

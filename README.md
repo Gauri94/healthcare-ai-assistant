@@ -30,13 +30,14 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 | `app/auth.py` | Login token → `member_id` (the only source of identity) |
 | `app/schemas.py` | Pydantic request/response models |
 | `app/graph_agent.py` | LangGraph agent (default): graph of nodes, multi-turn memory via a checkpointer |
-| `app/llm_agent.py` | Hand-written agent loop (`AGENT_ENGINE=loop`) and shared tool execution |
+| `app/llm_agent.py` | Hand-written agent loop (`AGENT_ENGINE=loop`), shared tool execution, and `chat_completion`, the one place either engine calls the LLM |
 | `app/agent.py` | Rule-based fallback planner (no LLM) |
 | `app/tool_specs.py` | Tool definitions shown to the LLM, and validation of its tool calls |
 | `app/config.py`, `app/budget.py` | Settings from `.env`; daily spend cap |
 | `app/tools.py` | Async tools with authorization inside each tool, plus `run_tool` timeouts |
 | `app/data.py` | Loads and validates the payer data (Pydantic models, fail fast at startup) |
 | `app/access.py` | Who may see whose claims: relationship, age on a given date, permission on file |
+| `app/privacy.py` | The LLM boundary: family names go out as placeholders (PERSON_1, ...) and come back as real names, using only the names the member may see |
 | `app/eligibility.py` | Which plan covers a member on a given date: enrollment dates plus the age-26 rule for children |
 | `app/clock.py` | The one source of today's date (replaced by a fixed date in tests and evals), and birthday arithmetic |
 | `app/accumulators.py` | Deductible and out-of-pocket maximum left, for the member and the family, in the plan year |
@@ -58,11 +59,11 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 uv run pytest -q
 ```
 
-The suite has about 420 tests and runs in about 3 seconds, with no LLM cost. The first run downloads the embedding model (64 MB, into `~/.cache/fastembed`); after that it needs no network. A scripted **fake LLM** forces situations that are hard to trigger with a real model, and the tests check that the code still holds:
+The suite has about 450 tests and runs in about 3 seconds, with no LLM cost. The first run downloads the embedding model (64 MB, into `~/.cache/fastembed`); after that it needs no network. A scripted **fake LLM** forces situations that are hard to trigger with a real model, and the tests check that the code still holds:
 
 | Area | Examples |
 |---|---|
-| Security | A prompt-injected model requests another member's claim; the model smuggles `member_id` into tool arguments; one member reuses another's `conversation_id` |
+| Security | A prompt-injected model requests another member's claim; the model smuggles `member_id` into tool arguments; one member reuses another's `conversation_id`; real names never appear in what the model receives |
 | Robustness | Unknown tools, invalid JSON, missing arguments; one failing tool among several |
 | Guardrails | Step limit on a model that never finishes; daily spend cap and kill switch; fallback on provider errors or a missing key |
 | API | 401 without a valid token, 404 for other members' data (IDOR), 422 for invalid input |
@@ -107,6 +108,7 @@ Known limitations:
 | M6 | Emergency detector | Rules + classifier, threshold tuned for a recall target, fixed safety reply | Done: two-level safety layer, recall 43% → 98% (cross-validated) |
 | M8 | Policy RAG | Hybrid search (BM25 + embeddings), citations checked in code, abstention | Done: on 35 labeled questions, recall@3 went 0.57 (BM25) → 0.69 (stopwords removed) → 0.94 (embeddings) → 0.97 (hybrid, weighted score fusion; RRF measured lower at 0.91); members' own words 0.25 → 0.95. Abstention: off-topic questions get no results (6 of 6 caught, 0 of 35 real questions blocked); near-miss questions are left to the LLM. Search is an agent tool (`search_plan_documents`) with a grounded prompt; every [source_id] citation is verified in code against the sections the model was sent (unverified ones removed and counted), and the API returns the verified sources. Reranker skipped: recall@3 is 0.97, so at most 1 question of headroom |
 | M12 | Health plan domain | Subscriber and dependents, minor vs adult claim privacy, coverage types and eligibility, accumulators (individual and family), ID card request with confirmation, member data in JSON | Done: member, claims and coverage data in JSON, validated at startup (bad files refused with the file and field named); families: a subscriber with dependents, each with their own login and enrollment, and `get_my_coverage` (only the subscriber sees the family); claim privacy by relationship and age (the subscriber sees a dependent's claims under 18, or an adult dependent's with written permission), one rule for every path, tested on a pinned date; eligibility by date: each enrollment has start and end dates, children are covered until the day before they turn 26, and coverage answers, document search and `get_my_coverage` all use the plan active on that day (Ben moves from SILVER-HMO to GOLD-PPO on 2027-01-01); accumulators: deductible and out-of-pocket maximum per person, per plan, per plan year, with family limits on family coverage (what's left is the smaller of the person's and the family's remainder), checked against the plan documents by a test; replacement ID cards, the first write action: the agent only prepares the order, the conversation pauses (LangGraph interrupt), the member confirms through a separate endpoint, and the order is placed once per confirmation (idempotent) after being checked again |
+| M9 | PII protection and audit log | Pseudonymize names at the LLM boundary, Presidio redaction of what members type, a redaction eval, structured logs with request IDs | In progress. Step 1 done: one gateway for both engines; known family names go out as PERSON_n placeholders (in messages, tool results and earlier tool calls) and come back as real names in replies and tool arguments; each member's key holds only the names they may see, so a dependent can't use a placeholder to learn who else is on the plan; checked by inspecting exactly what the fake LLM received |
 | M10 | Evals and CI gate | Golden set (about 50 cases to start), LLM-judge rubric, GitHub Actions blocks regressions | |
 | M11 | Deploy | Docker, hosted demo, rate limiting | |
 
@@ -117,7 +119,6 @@ Known limitations:
 | M4 | Streaming | Token-by-token replies over Server-Sent Events |
 | M7 | Router | TF-IDF + logistic regression, macro-F1, calibration, clarify below a confidence threshold |
 | M7+ | Router bake-off | Fine-tune DistilBERT in PyTorch and compare with M7 on macro-F1, latency and cost |
-| M9 | PII redaction and audit log | Presidio redaction before LLM calls and logs, structured logs with request IDs |
 | — | Conversation summaries | Summarize older turns instead of dropping them |
 
 How the milestones map to interview topics:

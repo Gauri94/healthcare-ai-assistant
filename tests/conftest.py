@@ -152,8 +152,7 @@ def fake_llm(monkeypatch) -> FakeLLM:
     """Replace the real LLM client with a FakeLLM, in BOTH agent engines."""
     fake = FakeLLM()
     # Wrapped in lru_cache so it behaves like the real _client (close_client() uses
-    # cache_info and cache_clear). graph_agent imported _client by name, so it
-    # must be patched there too.
+    # cache_info and cache_clear).
     factory = lru_cache(lambda: fake)
 
     # PYTHON: monkeypatch.setattr(target, "name", new_value) has 3 parameters:
@@ -163,14 +162,13 @@ def fake_llm(monkeypatch) -> FakeLLM:
     # It's like writing `llm_agent._client = factory`, except pytest remembers the
     # original value and puts it back automatically when the test ends.
     #
-    # Why patch BOTH modules? graph_agent.py did `from app.llm_agent import _client`.
-    # That import copied a REFERENCE to the function into graph_agent's own namespace,
-    # creating a second name, graph_agent._client, that points at the same function.
-    # Replacing llm_agent._client rebinds only THAT name; graph_agent._client would
-    # still point at the real client. So each module's name must be patched where
-    # it's USED. (Rule of thumb: "patch where it's looked up, not where it's defined.")
+    # Rule of thumb: "patch where it's LOOKED UP, not where it's defined." Until M9,
+    # graph_agent.py did `from app.llm_agent import _client`, which copied a REFERENCE
+    # into graph_agent's own namespace: a second name for the same function. Replacing
+    # llm_agent._client rebound only that one name, so both had to be patched.
+    # Since M9 step 1, both engines call llm_agent.chat_completion (the privacy
+    # gateway), which looks up _client in llm_agent's namespace: one patch covers both.
     monkeypatch.setattr(llm_agent, "_client", factory)
-    monkeypatch.setattr(graph_agent, "_client", factory)
     return fake
 
 

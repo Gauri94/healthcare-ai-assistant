@@ -46,7 +46,7 @@ from app import actions
 from app.budget import tracker
 from app.citations import sources_sent, verify_citations
 from app.config import get_settings
-from app.llm_agent import SYSTEM_PROMPT, AgentResult, _client, _fallback, execute_tool_calls
+from app.llm_agent import SYSTEM_PROMPT, AgentResult, _fallback, chat_completion, execute_tool_calls
 from app.schemas import Citation, PendingAction, ToolCall
 from app.tool_specs import TOOL_SPECS, WRITE_TOOLS
 from app.tools import ToolError
@@ -108,8 +108,6 @@ def _recent_history(messages: list[dict], max_messages: int = 20) -> list[dict]:
 
 async def call_model(state: AgentState) -> dict:
     """NODE: ask the LLM what to do next, offering the tools."""
-    s = get_settings()
-
     # Guardrail: spend cap / kill switch, checked before EVERY LLM call.
     if not tracker.can_spend():
         return {"fallback_reason": "daily LLM budget reached"}
@@ -119,16 +117,12 @@ async def call_model(state: AgentState) -> dict:
     # Earlier turns' search results inside this window count; trimmed-out ones don't.
     history = _recent_history(state["messages"])
     try:
-        response = await _client().chat.completions.create(
-            model=s.llm_model,
-            # The system prompt is added at call time and NOT stored in the state,
-            # so updating the prompt also applies to old conversations.
-            messages=[{"role": "system", "content": SYSTEM_PROMPT}, *history],  # type: ignore[list-item]
-            tools=TOOL_SPECS,  # type: ignore[arg-type]
-            tool_choice="auto",
-            temperature=0,
-            max_tokens=s.llm_max_tokens,
-        )
+        # The system prompt is added at call time and NOT stored in the state, so
+        # updating the prompt also applies to old conversations.
+        # M9 step 1: through the privacy gateway (the history itself stays real).
+        response = await chat_completion(state["member_id"],
+                                         [{"role": "system", "content": SYSTEM_PROMPT}, *history],
+                                         TOOL_SPECS)
     except (openai.APIError, TimeoutError) as e:
         return {"fallback_reason": f"LLM error: {type(e).__name__}"}
 

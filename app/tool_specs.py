@@ -138,8 +138,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "card": {"type": "string", "enum": ["medical", "dental", "vision"],
                              "description": "Which plan's card."},
                     "person": {"type": "string", "maxLength": 60,
-                               "description": "First name of the family member the card is for, "
-                                              "if not the member themselves."},
+                               "description": "The family member the card is for, if not the "
+                                              "member themselves, as named in the conversation "
+                                              "(e.g. PERSON_2)."},
                 },
                 "required": ["card"],
             },

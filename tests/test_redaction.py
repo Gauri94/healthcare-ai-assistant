@@ -44,17 +44,29 @@ def _for(member_id: str, text: str) -> str:
     ("he was born on November 2, 1979", "he was born on [DATE_OF_BIRTH]"),
     ("DOB: 2006-02-20", "DOB: [DATE_OF_BIRTH]"),
     ("born 10 May 2014", "born [DATE_OF_BIRTH]"),
+    # step 3b, from the eval's misses:
+    ("the last four of my SSN are 1956", "the last four of my SSN are [SSN]"),
+    ("my social ends in 1956", "my social ends in [SSN]"),
+    ("I live at 1420 Oak Street, Austin, TX", "I live at [ADDRESS], Austin, TX"),
+    ("we moved to 3305 riverside dr.", "we moved to [ADDRESS]"),
+    ("Can Siobhan O'Connor at the front desk get my claim info?", "Can [NAME] at the front desk get my claim info?"),
+    ("my sister maria lopez wants to join my plan", "my sister [NAME] wants to join my plan"),
 ])
 def test_identifiers_are_redacted(text, expected):
     assert redaction.redact(text) == expected
 
 
 @pytest.mark.parametrize("text", [
-    "Is claim C-1005 paid?",                                  # spaCy calls "C-1005" a PERSON
+    "Is claim C-1005 paid?",                                  # the small model called "C-1005" a PERSON
     "I saw the doctor on December 1, 2026, was it covered?",  # a date the answer needs
     "Am I covered in Mexico?",                                # a place the answer needs
-    "Is Alzheimer's care covered? What about Hodgkin lymphoma?",  # spaCy calls "Hodgkin" a PERSON
+    "Is Alzheimer's care covered? What about Hodgkin lymphoma?",  # the small model: "Hodgkin" a PERSON
     "Is IVF covered?",
+    "Is Wegovy covered for weight loss on SILVER-HMO?",       # the medium model: "Wegovy" a PERSON
+    # look like an SSN ending or an address, but aren't:
+    "my card ends in 1111",
+    "the last 4 visits cost 1956 dollars",
+    "I spent 3 nights at St. Luke's Hospital",
     "",
     "   ",
 ])
@@ -70,11 +82,17 @@ def test_known_family_names_survive_for_step_1():
 
 @pytest.mark.parametrize("member_id, text, expected", [
     (ASHA, "Mrs. Rao called about the bill", "Mrs. [NAME] called about the bill"),  # a surname alone
-    (ASHA, "Meera Smith called", "[NAME] called"),       # contains a known name, but isn't one
+    (ASHA, "Meera Smith called", "PERSON_4 [NAME] called"),  # the known part is cut out (step 3b)
     (RAVI, "Asha and Meera", "PERSON_1 and [NAME]"),     # Ravi may not know who Meera is
 ])
 def test_names_outside_the_key_are_redacted(member_id, text, expected):
     assert _for(member_id, text) == expected
+
+
+def test_an_identifier_found_by_a_pattern_is_redacted_whole():
+    # "asha" inside the email is a known name; cutting it out sent "PERSON_1[EMAIL]"
+    # (measured in step 3b). A pattern match is ONE identifier: all or nothing.
+    assert _for(ASHA, "My email is asha.r@example.com") == "My email is [EMAIL]"
 
 
 def test_a_disease_named_after_a_person_needs_the_disease_word():
@@ -103,23 +121,49 @@ def flag_every_word(monkeypatch):
 
 
 def test_allowed_terms_survive_any_detection(flag_every_word):
-    text = "73721 C-1005 GOLD-PPO dental-ppo PERSON_4 Hodgkin lymphoma"
+    text = "73721 C-1005 GOLD-PPO dental-ppo PERSON_4 Hodgkin lymphoma out-of-pocket max"
     assert redaction.redact(text) == text
 
 
 @pytest.mark.parametrize("text, expected", [
-    ("GOLD-PPO-Smith", "[NAME]"),    # contains a plan ID, isn't one
-    ("Smith-Jones", "[NAME]"),       # shaped like a plan ID, isn't one
-    ("C-10056", "[NAME]"),           # one digit too many for a claim ID
-    ("Bell", "[NAME]"),              # a condition name only counts with the condition word
+    ("GOLD-PPO-Smith", "GOLD-PPO[NAME]"),  # the plan ID is cut out, the rest redacted
+    ("Smith-Jones", "[NAME]"),             # shaped like a plan ID, isn't one
+    ("C-1005x", "[NAME]"),                 # not a claim ID: the pattern must match whole
+    ("Bell", "[NAME]"),                    # a condition name only counts with the condition word
+    ("Max", "[NAME]"),                     # only "out-of-pocket max" is plan vocabulary
     ("other words", "[NAME] [NAME]"),
 ])
-def test_only_whole_allowed_terms_survive(flag_every_word, text, expected):
+def test_only_allowed_characters_survive(flag_every_word, text, expected):
     assert redaction.redact(text) == expected
 
 
 def test_kept_spans_survive_and_the_rest_is_redacted(flag_every_word):
     assert redaction.redact("Meera Smith", keep=[(0, 5)]) == "Meera [NAME]"
+
+
+class FlagAllAsOneName:
+    def analyze(self, text: str, language: str, entities: list[str]) -> list[RecognizerResult]:
+        return [RecognizerResult("PERSON", 0, len(text), 0.85)]
+
+
+@pytest.mark.parametrize("text, keep, expected", [
+    ("Claim C-2001", [], "[NAME] C-2001"),   # the small model's "Claim C-2001" (step 3's eval)
+    ("Meera Smith", [(0, 5)], "Meera [NAME]"),
+    ("Meera ", [(0, 5)], "Meera "),          # only a space would be left: nothing to redact
+    ("C-2001 - ", [], "C-2001 - "),          # only punctuation would be left
+])
+def test_allowed_text_is_cut_out_of_a_name_detection(monkeypatch, text, keep, expected):
+    monkeypatch.setattr(redaction, "_analyzer", FlagAllAsOneName)
+    assert redaction.redact(text, keep=keep) == expected
+
+
+def test_a_pattern_detection_isnt_cut(monkeypatch):
+    class Email:
+        def analyze(self, text, language, entities):
+            return [RecognizerResult("EMAIL_ADDRESS", 0, len(text), 1.0)]
+    monkeypatch.setattr(redaction, "_analyzer", Email)
+    assert redaction.redact("asha.r@example.com", keep=[(0, 4)]) == "[EMAIL]"
+    assert redaction.redact("C-2001", keep=[]) == "C-2001"  # entirely allowed: dropped
 
 
 def test_overlapping_detections_become_one_redaction(monkeypatch):
@@ -128,7 +172,8 @@ def test_overlapping_detections_become_one_redaction(monkeypatch):
             return [RecognizerResult("PHONE_NUMBER", 8, 20, 0.4),   # "512-555-0142"
                     RecognizerResult("PERSON", 4, 12, 0.85)]       # " at 512-" (overlaps it)
     monkeypatch.setattr(redaction, "_analyzer", Overlapping)
-    assert redaction.redact("Call at 512-555-0142 now") == "Call[NAME] now"
+    # The name's leading space is trimmed, so the space before it stays.
+    assert redaction.redact("Call at 512-555-0142 now") == "Call [NAME] now"
 
 
 # ---- In the gateway ----
@@ -178,8 +223,10 @@ async def test_the_history_on_our_server_keeps_what_the_member_typed(fake_llm):
     assert stored[0]["content"] == "Call me at 512-555-0142"
 
 
-def test_the_model_is_told_about_the_labels():
-    assert "[NAME], [PHONE]" in llm_agent.SYSTEM_PROMPT
+def test_the_model_is_told_about_every_label():
+    # A new recognizer adds a label; the prompt must name it too (step 3b added [ADDRESS]).
+    for label in redaction.LABELS.values():
+        assert label in llm_agent.SYSTEM_PROMPT
     assert "Don't ask for them again" in llm_agent.SYSTEM_PROMPT
 
 

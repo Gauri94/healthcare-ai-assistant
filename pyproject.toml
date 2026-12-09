@@ -5,7 +5,7 @@ description = "Member-facing health plan assistant: LLM agent with tools, guardr
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "en-core-web-sm",
+    "en-core-web-lg",
     "fastapi[standard]>=0.165.0",
     "fastembed>=0.9.1",
     "ipykernel>=7.4.0",
@@ -35,4 +35,4 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.uv.sources]
-en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
+en-core-web-lg = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.8.0/en_core_web_lg-3.8.0-py3-none-any.whl" }

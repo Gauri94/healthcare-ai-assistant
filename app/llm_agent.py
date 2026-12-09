@@ -122,8 +122,8 @@ mental health crisis) right away.
 exactly like that, in replies and in tool arguments: they're turned back into the real \
 names before anyone sees them.
 - For privacy, details in the member's messages may be replaced with [NAME], [PHONE], \
-[EMAIL], [SSN], [PAYMENT_CARD], [MEMBER_ID] or [DATE_OF_BIRTH]. You don't need them: \
-the tools already know who the member is. Don't ask for them again. To refer to one, \
+[EMAIL], [SSN], [PAYMENT_CARD], [MEMBER_ID], [DATE_OF_BIRTH] or [ADDRESS]. You don't need \
+them: the tools already know who the member is. Don't ask for them again. To refer to one, \
 describe it ("the person you mentioned"), don't write the label.
 - Reply in short, plain language a non-expert understands. Use dollar amounts from \
 the tools exactly as given.
@@ -203,7 +203,7 @@ async def chat_completion(member_id: str, messages: list[dict], tools: list[dict
     """
     s = get_settings()
     key = privacy.pseudonyms_for(member_id)
-    # CONCEPT (CPU work in async code): redaction runs spaCy, about 1.3 ms per user
+    # CONCEPT (CPU work in async code): redaction runs spaCy, 1 to 2 ms per user
     # message, and every call re-checks the whole history. Called directly, that time
     # blocks the event loop: every other member's request waits. asyncio.to_thread
     # runs it in a worker thread and this request awaits it, like any other I/O.

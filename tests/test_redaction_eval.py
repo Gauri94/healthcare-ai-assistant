@@ -15,6 +15,7 @@ from scripts.eval_redaction import (
     DETECTED,
     MESSAGES_PATH,
     Case,
+    _target,
     coverage,
     evaluate,
     load_cases,
@@ -47,7 +48,7 @@ def test_every_kind_we_detect_is_measured_in_both_files():
 
 
 def test_the_kinds_we_detect_come_from_the_redaction_labels():
-    assert DETECTED == {"NAME", "PHONE", "EMAIL", "SSN", "PAYMENT_CARD", "MEMBER_ID", "DATE_OF_BIRTH"}
+    assert DETECTED == {"NAME", "PHONE", "EMAIL", "SSN", "PAYMENT_CARD", "MEMBER_ID", "DATE_OF_BIRTH", "ADDRESS"}
 
 
 @pytest.mark.parametrize("bad, problem", [
@@ -117,3 +118,10 @@ def test_a_redaction_that_only_touches_a_term_doesnt_remove_it():
     scored = score(CASE, [_at("about ")])
     assert scored.needed_removed == []
     assert scored.elsewhere == [_at("about ")]
+
+
+def test_a_target_is_judged_on_the_exact_fraction_not_the_rounded_one():
+    # Step 3b: 35/37 = 0.946 printed as "0.95" next to a 0.95 target.
+    assert _target(35, 37, 0.95) == "(target 0.95: NOT met)"
+    assert _target(37, 37, 0.95) == "(target 0.95: met)"
+    assert _target(0, 0, 0.95) == "(target 0.95: NOT met)"   # nothing measured isn't a pass

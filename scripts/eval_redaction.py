@@ -45,9 +45,26 @@ HONEST CAVEATS:
     representative of real members. To keep it from flattering the detector, hard
     cases are in on purpose: lowercase names, names from many languages, phone
     numbers without separators, the last four digits of an SSN, and street
-    addresses, which have no recognizer yet. The eval measures what members type,
-    not only what we catch.
-  - Small: about 20 names in each file, so one name is about 5 points of name recall.
+    addresses, which had no recognizer at first. The eval measures what members
+    type, not only what we catch.
+  - Small: 14 names in the tuning set and 8 held out, so one name moves name recall
+    by 7 to 12 points.
+  - Zero misses isn't zero risk. With 0 misses in n identifiers, the RULE OF THREE
+    bounds the true miss rate below about 3/n (95% confidence): about 5% for the 59
+    here, about 14% for the 22 held out alone. And at 1.00 the sets are SATURATED:
+    they can't show the next improvement. More, harder, real messages would.
+
+RESULTS on the tuning set, one fix at a time (step 3b):
+    step                                        recall   needed kept   precision
+    baseline (step 3)                            0.91      0.96          0.94
+    1. cut allowed text out of name detections   0.91      0.98          0.94
+       (first try cut it out of emails too: recall fell to 0.86, see redaction.find)
+    2. allow "out-of-pocket max"                 0.91      1.00          0.97
+    3. SSN last-four recognizer                  0.94      1.00          0.97
+    4. street-address recognizer                 0.95*     1.00          0.97
+    5. spaCy sm -> lg (sm, md, lg compared)      1.00      1.00          1.00
+    * 35/37 = 0.946: prints as 0.95, still under the 0.95 target
+Held out, run once after all five: recall 22/22, needed terms 33/33, precision 22/22.
 """
 
 import time
@@ -179,6 +196,12 @@ def _ratio(part: int, whole: int) -> str:
     return f"{part}/{whole} = {part / whole:.2f}" if whole else "n/a"
 
 
+def _target(part: int, whole: int, target: float) -> str:
+    """Compares the exact fraction: 35/37 = 0.946 prints as 0.95 but misses a 0.95 target."""
+    met = whole > 0 and part / whole >= target
+    return f"(target {target}: {'met' if met else 'NOT met'})"
+
+
 def report(name: str, results: list[Scored], details: bool, ms_per_message: float) -> None:
     n_ids = sum(len(r.identifiers) for r in results)
     print(f"\n=== {name}: {len(results)} messages, {n_ids} identifiers ===")
@@ -190,16 +213,16 @@ def report(name: str, results: list[Scored], details: bool, ms_per_message: floa
     for kind in sorted(counts, key=lambda k: (k not in DETECTED, k)):
         c = counts[kind]
         total = sum(c.values())
-        note = "" if kind in DETECTED else "   (no recognizer yet)"
+        note = "" if kind in DETECTED else "   (no recognizer)"
         print(f"{kind:<15}{total:>6}{c['caught']:>8}{c['partly']:>8}{c['missed']:>8}"
               f"{c['caught'] / total:>8.2f}{note}")
 
     caught, total = recall(results, DETECTED)
     kept, needed = needed_kept(results)
     on_ids, redactions = precision(results)
-    print(f"\nRecall, kinds we detect:  {_ratio(caught, total)}   (target {RECALL_TARGET})")
+    print(f"\nRecall, kinds we detect:  {_ratio(caught, total)}   {_target(caught, total, RECALL_TARGET)}")
     print(f"Recall, every kind:       {_ratio(*recall(results, set(counts)))}")
-    print(f"Needed terms kept:        {_ratio(kept, needed)}   (target {KEPT_TARGET})")
+    print(f"Needed terms kept:        {_ratio(kept, needed)}   {_target(kept, needed, KEPT_TARGET)}")
     print(f"Precision of redactions:  {_ratio(on_ids, redactions)}")
     print(f"Speed:                    {ms_per_message:.1f} ms per message")
 

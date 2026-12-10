@@ -136,10 +136,10 @@ class Tally:
         return Fraction(self.agree, self.counted) if self.counted else None
 
 
-def target_met(tally: Tally, kind: str) -> bool:
+def target_met(tally: Tally, kind: str, agreement_target: Fraction = AGREEMENT_TARGET) -> bool:
     if kind == "gate" and tally.false_pass > 0:
         return False
-    return tally.agreement is None or tally.agreement >= AGREEMENT_TARGET
+    return tally.agreement is None or tally.agreement >= agreement_target
 
 
 @dataclass
@@ -184,14 +184,14 @@ def _pct(value: Fraction | None) -> str:
     return "-" if value is None else f"{float(value):.0%}"
 
 
-def table(rubric: Rubric, tallies: dict[str, Tally]) -> list[str]:
+def table(rubric: Rubric, tallies: dict[str, Tally], agreement_target: Fraction = AGREEMENT_TARGET) -> list[str]:
     kind = {c.id: c.kind for c in rubric.criteria}
     lines = [f"{'criterion':<24}{'kind':<8}{'counted':>8}{'agree':>7}{'false pass':>12}"
              f"{'false fail':>12}{'other':>7}{'agreement':>11}   target"]
     for cid, t in tallies.items():
         lines.append(f"{cid:<24}{kind[cid]:<8}{t.counted:>8}{t.agree:>7}{t.false_pass:>12}"
                      f"{t.false_fail:>12}{t.other:>7}{_pct(t.agreement):>11}   "
-                     f"{'met' if target_met(t, kind[cid]) else 'NOT met'}")
+                     f"{'met' if target_met(t, kind[cid], agreement_target) else 'NOT met'}")
     return lines
 
 

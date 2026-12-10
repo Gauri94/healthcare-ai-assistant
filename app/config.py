@@ -67,6 +67,14 @@ class Settings(BaseSettings):
     # How often the background job looks for idle conversations to delete.
     retention_sweep_seconds: float = Field(default=60, ge=0)
 
+    # ---- M10 step 3: the LLM JUDGE (scripts/llm_judge.py), an offline eval tool ----
+    # None = the same model as llm_model. CONCEPT (SELF-PREFERENCE): a model grading
+    # its own replies tends to rate them higher, so when the judge grades the agent's
+    # real replies (step 4), a different, ideally stronger, model is the safer choice.
+    # On our hand-written replies (step 3) it matters less. Cost is computed with the
+    # llm_price_* settings above, so a different judge model makes the estimate rough.
+    judge_model: str | None = None
+
 
 # PYTHON: @lru_cache (from functools) REMEMBERS a function's return value. Calling
 # the function again with the SAME arguments returns the saved result instead of

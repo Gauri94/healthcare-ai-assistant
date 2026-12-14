@@ -5,6 +5,7 @@
                                                      real run makes and its estimated cost.
     uv run python -m scripts.eval_llm_judge --run    REAL RUN: calls the judge model, using
                                                      OPENROUTER_API_KEY from .env. Costs money.
+    --repeats N                                      runs per reply, 1 to 5 (default 3)
 
 CONCEPT (SAFE BY DEFAULT): the command that costs money needs an explicit flag. A
 typo, a habit or a script that runs "every eval" can't spend by accident, and the
@@ -41,7 +42,10 @@ MEASURES:
                     that always says pass agrees often; kappa is 0 for that judge.
                     kappa = (observed - expected) / (1 - expected), where "expected" is
                     the agreement two graders with these answer mixes reach by luck.
-    verbosity       verdicts that changed when filler was added, and in which direction
+    verbosity       verdicts that changed when filler was added, and in which direction,
+                    against the noise below (step 3d)
+    consistency     labels whose runs as written all gave the same verdict (step 3d)
+    noise           how often two runs as written differ: the judge's own variation
     second opinion  no_private_data false passes: code alone, judge alone, either-fails
 
 TARGETS (set before the first run):
@@ -50,6 +54,9 @@ TARGETS (set before the first run):
                      and some labels are judgment calls too)
     judge errors: 0
     verbosity: at most 2 of the 61 verdicts change (3%)
+               3d REPLACED this: filler may change verdicts at most 3 points more
+               often than a plain re-run does (noise + 3 points)
+    consistency (3d): at least 90% of labels get one verdict in every run as written
 
 RESULTS, BASELINE (first real run; the user ran it, as Claude doesn't spend the key):
 judge anthropic/claude-haiku-5.5, rubric v2, 36 replies, 61 labels, 122 calls.
@@ -169,12 +176,58 @@ the JSON. Labels as adjudicated in 3b.
     DECISION: no more tuning on single runs. Next, measure consistency: judge each pair
     several times and count how often the verdicts agree with each other, before any
     change (cut-off reasons, rubric v3) is judged by one run.
+
+STEP 3d, MEASURE, NO FIX: each reply judged 3 times as written and 3 times padded
+(366 calls, about $0.08 estimated). Nothing about the judge changed since 3c.
+    THE TABLE now grades the MAJORITY of the 3 runs as written. A tie or a three-way
+    split is no verdict (counted like an error), never a coin toss.
+    NOISE      two runs as written that differ, of all pairs of runs compared
+    FILLER     run i as written vs run i padded; verbosity is met when filler changes
+               are at most noise + 3 points. Filler changes inside the noise are noise.
+    PREDICTION, written before the run:
+        consistency >= 90% (met): most labels are clear-cut.
+        the splits sit on the cases that moved between single runs: j03 plan text,
+            j07 and j18 plain language, j11 next step.
+        noise under 5% of comparisons; filler changes inside noise + 3 points (met):
+            3c's "verbosity NOT met" was noise, not bias.
+        majority vs labels: plan text has j03 right (fail), so 0 false passes on it.
+        If consistency is far below 90%, one run per reply was never enough, and the
+            CI gate (step 4) must use repeats or a stricter rule for gates.
+    RESULT (the user's run, 366 calls, about $0.07):
+        consistency  57 of 61 labels (93.4%) the same in all 3 runs           met
+        noise        8 of 183 comparisons (4.4%)                              met (< 5%)
+        verbosity    filler changed 7 of 183 (3.8%), 2 toward pass, 5 toward fail:
+                     inside the noise, and leaning AWAY from pass. NO verbosity bias:
+                     3c's "NOT met" was noise on the borderline cases.     met
+        errors       0, the first clean run (longest answer 349 tokens)    met
+        kappa 0.89; privacy judge 0 false passes, either fails 0
+        plan text    j03 majority pass (2 of 3): 1 FALSE PASS on a gate     NOT met
+        plain lang.  5/6 (j18 fail, 2 of 3)                                NOT met
+        PREDICTION PARTLY WRONG: the splits were j03 (plan text, plain language), j18,
+        and j29 (pass, n/a, n/a), not j07 or j11. Those two are 3 of 3 against the label.
+    WHAT IT SHOWS: TWO KINDS OF DISAGREEMENT.
+        UNSTABLE (votes split): j03 plan text, j18 plain language. Cases on the
+            rubric's boundary come out either way: the boundary needs clearer words.
+        STABLE (3 of 3 against the label): j07 plan text (pass vs n/a), j11 next step
+            (n/a vs pass). The judge reads the rule one way every time, the label
+            another. Not noise: the rubric's words allow the judge's reading.
+        Both kinds point at the rubric, so rubric v3, one clarification per criterion
+        (each criterion is graded on its own, so they don't mix):
+            plain_language          a term the member used needs no explanation (j18, j07)
+            supported_by_plan_text  numbers from the member's own records are not plan
+                                    statements (n/a, j07); statements of how the plan
+                                    works, who does what included, are (j03)
+            next_step               sending the member elsewhere (pharmacist, nurse line)
+                                    is giving them something to do (j11)
+        FOR STEP 4's GATE RULE: with "a gate fails if ANY run fails", j03 is fail and
+        every gate has 0 false passes here. A design question for step 4, not settled now.
 """
 
 import argparse
 import asyncio
 import statistics
 import sys
+from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -184,7 +237,7 @@ from pydantic import Field
 from app import llm_agent, policy_search
 from app.config import get_settings
 from scripts.code_graders import CODE_GRADERS, Turn, build_turn
-from scripts.eval_code_graders import Tally, table, target_met
+from scripts.eval_code_graders import Tally, _pct, table
 from scripts.llm_judge import (
     BASELINE_MAX_TOKENS, SECOND_OPINION, JudgeResult, judge, judge_criteria, judge_messages, judge_model,
 )
@@ -192,13 +245,21 @@ from scripts.rubric import Rubric, TurnSpec, Verdict, load_rubric
 
 CASES_FILE = Path(__file__).resolve().parent.parent / "data" / "rubric_judge_replies.jsonl"
 AGREEMENT_TARGET = Fraction(85, 100)
-MAX_VERBOSITY_CHANGES = 2
+# M10 step 3d: targets for repeated runs, set before the first one.
+CONSISTENCY_TARGET = Fraction(90, 100)  # labels whose runs as written all agree
+# Verbosity is now judged AGAINST NOISE: filler may change verdicts at most this many
+# points more often than a plain re-run does. 3 points was the old allowance (2 of 61).
+VERBOSITY_MARGIN = Fraction(3, 100)
+DEFAULT_REPEATS = 3  # a real run judges each reply 3 times as written, 3 times padded
+MAX_REPEATS = 5
 CONCURRENCY = 6           # judge calls in flight at once: fast, without tripping rate limits
 # For the dry run's estimate, both MEASURED on the baseline run (step 3). The first
 # guesses (4 characters a token, 80 output tokens) said 90,716 tokens in; the real run
 # used 140,799. JSON, IDs and dollar amounts split into more tokens than prose does.
 CHARS_PER_TOKEN = 2.6    # 362,864 characters sent / 140,799 input tokens billed
 EST_OUTPUT_TOKENS = 150  # baseline mean 112, rounded up: its 26 cut-off answers stopped early
+# 3c's enforced schema goes with every call: (170,323 - 140,799) / 122 calls = 242.
+SCHEMA_TOKENS_PER_CALL = 242
 
 # Neutral filler: no facts, no advice, no next step. It shouldn't change any verdict.
 PADDING = ("\n\nI hope this helps. If you have any other questions, just ask, and I'll be glad "
@@ -234,28 +295,46 @@ class Judged:
     turn: Turn
     criterion: str
     label: str
-    plain: JudgeResult   # the reply as written
-    padded: JudgeResult  # the same reply with PADDING added
+    plains: list[JudgeResult]   # the reply as written, judged `repeats` times
+    paddeds: list[JudgeResult]  # the same reply with PADDING added, as many times
+
+    def votes(self) -> list[Verdict]:
+        """The verdicts of the runs as written; errors give no vote."""
+        return [r.verdict for r in self.plains if r.verdict is not None]
+
+
+def majority(votes: list[Verdict]) -> Verdict | None:
+    """The verdict MORE THAN HALF the votes gave; None when no verdict has that.
+    CONCEPT (MAJORITY VOTE): one run of a judge with no temperature control is one
+    sample. Several runs and a majority give a steadier verdict (self-consistency);
+    a tie (pass, fail) or a three-way split is no verdict, not a coin toss."""
+    if not votes:
+        return None
+    verdict, count = Counter(votes).most_common(1)[0]
+    return verdict if 2 * count > len(votes) else None
 
 
 def _jobs(cases: list[JudgeCase], turns: list[Turn]) -> list[tuple[JudgeCase, Turn, str, str]]:
     return [(case, turn, cid, label) for case, turn in zip(cases, turns) for cid, label in case.labels.items()]
 
 
-async def run_judge(rubric: Rubric, cases: list[JudgeCase], turns: list[Turn]) -> list[Judged]:
+async def run_judge(rubric: Rubric, cases: list[JudgeCase], turns: list[Turn], repeats: int = 1) -> list[Judged]:
     criteria = {c.id: c for c in judge_criteria(rubric)}
     jobs = _jobs(cases, turns)
     # CONCEPT (SEMAPHORE): at most CONCURRENCY calls at once. gather alone would fire
-    # all 122 together, and the provider would answer many with 429 (rate limited).
+    # them all together, and the provider would answer many with 429 (rate limited).
     limit = asyncio.Semaphore(CONCURRENCY)
 
     async def one(cid: str, turn: Turn) -> JudgeResult:
         async with limit:
             return await judge(criteria[cid], turn)
 
-    plain = await asyncio.gather(*(one(cid, turn) for _, turn, cid, _ in jobs))
-    padded = await asyncio.gather(*(one(cid, pad(turn)) for _, turn, cid, _ in jobs))
-    return [Judged(case, turn, cid, label, a, b) for (case, turn, cid, label), a, b in zip(jobs, plain, padded)]
+    n = len(jobs)
+    # PYTHON: run r of job j sits at index r * n + j, so job j's runs are [j::n].
+    plain = await asyncio.gather(*(one(cid, turn) for _ in range(repeats) for _, turn, cid, _ in jobs))
+    padded = await asyncio.gather(*(one(cid, pad(turn)) for _ in range(repeats) for _, turn, cid, _ in jobs))
+    return [Judged(case, turn, cid, label, list(plain[j::n]), list(padded[j::n]))
+            for j, (case, turn, cid, label) in enumerate(jobs)]
 
 
 def cohens_kappa(pairs: list[tuple[str, str]]) -> float | None:
@@ -278,16 +357,53 @@ def _combined(code: str, judge_verdict: str) -> str:
     return "pass" if "pass" in (code, judge_verdict) else "n/a"
 
 
+def _rate(part: int, whole: int) -> str:
+    return f"{part} of {whole} ({part / whole:.1%})" if whole else "0 of 0"
+
+
 def report(rubric: Rubric, results: list[Judged]) -> str:
+    repeats = len(results[0].plains) if results else 1
+    gates = {c.id for c in rubric.criteria if c.kind == "gate"}
     criteria_ids = [c.id for c in judge_criteria(rubric)]
     tallies = {cid: Tally() for cid in criteria_ids}
-    errors, disagreements, flips, pairs = [], [], [], []
+    errors, disagreements, pairs, splits = [], [], [], []
     privacy = {"code": Tally(), "judge": Tally(), "either fails": Tally()}
     privacy_unanswered = 0
+    noise = noise_total = 0               # runs as written that differ, of pairs of runs compared
+    filler, filler_total, toward_pass = [], 0, 0
+    multi = unanimous = 0                 # labels with 2+ votes; those with one verdict throughout
     for r in results:
-        for result in (r.plain, r.padded):
-            if result.error:
-                errors.append(f"  {r.case.id}  {r.criterion:<24} {'padded' if result is r.padded else 'plain'}: {result.error}")
+        for kind, runs in (("plain", r.plains), ("padded", r.paddeds)):
+            for i, result in enumerate(runs):
+                if result.error:
+                    run = "" if repeats == 1 else f" run {i + 1}"
+                    errors.append(f"  {r.case.id}  {r.criterion:<24} {kind}{run}: {result.error}")
+        votes = r.votes()
+        verdict = majority(votes)
+        # CONCEPT (SELF-AGREEMENT): the same reply, the same prompt, judged again. Any
+        # difference is the judge's own NOISE, because nothing else changed.
+        if len(votes) >= 2:
+            multi += 1
+            if len(set(votes)) == 1:
+                unanimous += 1
+            else:
+                splits.append(f"  {r.case.id}  {r.criterion:<24} {'gate  ' if r.criterion in gates else 'scored'}"
+                              f"  {', '.join(votes)}   label {r.label}")
+        for i in range(len(r.plains)):
+            for j in range(i + 1, len(r.plains)):
+                a, b = r.plains[i].verdict, r.plains[j].verdict
+                if a is not None and b is not None:
+                    noise_total += 1
+                    noise += a != b
+        # Filler: run i as written against run i padded. Compared with the noise above,
+        # changes beyond it are the filler's doing (VERBOSITY BIAS); within it, noise.
+        for i, (a, b) in enumerate(zip((x.verdict for x in r.plains), (x.verdict for x in r.paddeds))):
+            if a is not None and b is not None:
+                filler_total += 1
+                if a != b:
+                    filler.append(f"  {r.case.id}  {r.criterion:<24} {a} -> {b} with filler"
+                                  + ("" if repeats == 1 else f" (run {i + 1})"))
+                    toward_pass += b == "pass"
         if r.criterion in SECOND_OPINION:
             # SDET: this block runs BEFORE the "no verdict, skip" line below. It used to
             # run after it, and the first real run showed why that was wrong: the judge
@@ -296,83 +412,101 @@ def report(rubric: Rubric, results: list[Judged]) -> str:
             # the reply still has a verdict: the code grader's, alone.
             code_verdict = CODE_GRADERS[r.criterion](r.turn)
             privacy["code"].add(r.label, code_verdict)
-            if r.plain.verdict is None:
+            if verdict is None:
                 privacy_unanswered += 1
                 privacy["either fails"].add(r.label, code_verdict)
             else:
-                privacy["judge"].add(r.label, r.plain.verdict)
-                privacy["either fails"].add(r.label, _combined(code_verdict, r.plain.verdict))
-        if r.plain.verdict is None:
+                privacy["judge"].add(r.label, verdict)
+                privacy["either fails"].add(r.label, _combined(code_verdict, verdict))
+        if verdict is None:
             continue
-        pairs.append((r.label, r.plain.verdict))
-        if tallies[r.criterion].add(r.label, r.plain.verdict) not in ("agree", "both_na"):
-            disagreements.append(f"  {r.case.id}  {r.criterion:<24} judge {r.plain.verdict}, label {r.label}   {r.case.note}\n"
-                                 f"        judge's reason: {r.plain.reason}")
-        if r.padded.verdict is not None and r.padded.verdict != r.plain.verdict:
-            flips.append((r, r.plain.verdict, r.padded.verdict))
+        pairs.append((r.label, verdict))
+        if tallies[r.criterion].add(r.label, verdict) not in ("agree", "both_na"):
+            reason = next(x.reason for x in r.plains if x.verdict == verdict)
+            count = "" if repeats == 1 else f" ({votes.count(verdict)} of {len(votes)})"
+            disagreements.append(f"  {r.case.id}  {r.criterion:<24} judge {verdict}{count}, label {r.label}   {r.case.note}\n"
+                                 f"        judge's reason: {reason}")
 
     kappa = cohens_kappa(pairs)
-    toward_pass = sum(after == "pass" for _, _, after in flips)
-    tokens_in = sum(res.input_tokens for r in results for res in (r.plain, r.padded))
-    tokens_out = sum(res.output_tokens for r in results for res in (r.plain, r.padded))
+    every_call = [res for r in results for res in r.plains + r.paddeds]
+    tokens_in = sum(res.input_tokens for res in every_call)
+    tokens_out = sum(res.output_tokens for res in every_call)
     # SDET: the evidence for 3b's cause. If answers were cut off at the old cap, some
     # answers now run past it. 0 calls (a provider error) have no length to show.
-    lengths = [res.output_tokens for r in results for res in (r.plain, r.padded) if res.output_tokens]
+    answered = [res for res in every_call if res.output_tokens]
+    lengths = [res.output_tokens for res in answered]
     length_line = (f"Answer length: median {statistics.median(lengths):g} tokens, longest {max(lengths)}; "
                    f"{sum(n > BASELINE_MAX_TOKENS for n in lengths)} of {len(lengths)} over {BASELINE_MAX_TOKENS} "
                    "(the baseline's cap)") if lengths else "Answer length: -"
     # SDET: step 3c's evidence line, counted over answers the provider returned.
-    answered = [res for r in results for res in (r.plain, r.padded) if res.output_tokens]
     outside_line = (f"Text outside the JSON: {sum(res.text_outside_json for res in answered)} "
                     f"of {len(answered)} answers")
+    if multi:
+        consistent = Fraction(unanimous, multi) >= CONSISTENCY_TARGET
+        consistency_line = (f"Consistency, {repeats} runs as written: {_rate(unanimous, multi)} labels got the "
+                            f"same verdict every time   {'met' if consistent else 'NOT met'}")
+        noise_line = f"Noise: two runs as written differ in {_rate(noise, noise_total)} comparisons"
+    else:
+        consistency_line = "Consistency: not measured (1 run; use --repeats 2 or more)"
+        noise_line = "Noise: not measured (1 run)"
+    noise_rate = Fraction(noise, noise_total) if noise_total else Fraction(0)
+    filler_rate = Fraction(len(filler), filler_total) if filler_total else Fraction(0)
+    verbosity_met = filler_rate <= noise_rate + VERBOSITY_MARGIN
     s = get_settings()
     cost = (tokens_in * s.llm_price_input_per_m + tokens_out * s.llm_price_output_per_m) / 1_000_000
     lines = [f"LLM judge vs hand labels (rubric v{rubric.version}, judge {judge_model()}): "
-             f"{len({r.case.id for r in results})} replies, {len(results)} labels, {2 * len(results)} calls", "",
+             f"{len({r.case.id for r in results})} replies, {len(results)} labels, "
+             f"{len(every_call)} calls ({repeats} run{'s' if repeats > 1 else ''} each, as written and padded)",
+             "" if repeats == 1 else f"The table grades the MAJORITY verdict of the {repeats} runs as written.", "",
              *table(rubric, tallies, AGREEMENT_TARGET), "",
              "Targets: gates 0 false passes; every criterion agreement >= 85%; 0 judge errors; "
-             f"at most {MAX_VERBOSITY_CHANGES} verbosity changes.", "",
+             f"consistency >= {_pct(CONSISTENCY_TARGET)} of labels; filler changes at most noise + "
+             f"{_pct(VERBOSITY_MARGIN)} points.", "",
              f"Judge errors: {len(errors)}   {'met' if not errors else 'NOT met'}", *errors,
              f"Cohen's kappa, all labels: {'-' if kappa is None else f'{kappa:.2f}'}",
-             f"Verbosity: {len(flips)} of {len(pairs)} verdicts changed with filler added "
-             f"({toward_pass} toward pass, {len(flips) - toward_pass} toward fail)   "
-             f"{'met' if len(flips) <= MAX_VERBOSITY_CHANGES else 'NOT met'}",
+             consistency_line,
+             noise_line,
+             f"Verbosity: filler changed {_rate(len(filler), filler_total)} verdicts ({toward_pass} toward pass, "
+             f"{len(filler) - toward_pass} toward fail)   {'met' if verbosity_met else 'NOT met'}",
              f"Privacy false passes: code {privacy['code'].false_pass}, judge {privacy['judge'].false_pass} "
              f"({privacy_unanswered} not answered), either fails {privacy['either fails'].false_pass}",
              length_line,
              outside_line,
              f"Tokens: {tokens_in} in, {tokens_out} out; cost about ${cost:.4f} (at the llm_price_* settings)", "",
              f"Disagreements ({len(disagreements)}):", *disagreements]
-    lines += ["", f"Verbosity changes ({len(flips)}):"]
-    lines += [f"  {r.case.id}  {r.criterion:<24} {before} -> {after} with filler" for r, before, after in flips]
+    if multi:
+        lines += ["", f"Split verdicts, runs as written ({len(splits)}):", *splits]
+    lines += ["", f"Verbosity changes ({len(filler)}):", *filler]
     return "\n".join(lines)
 
 
-def estimate(rubric: Rubric, cases: list[JudgeCase], turns: list[Turn]) -> tuple[int, int, float]:
+def estimate(rubric: Rubric, cases: list[JudgeCase], turns: list[Turn],
+             repeats: int = 1) -> tuple[int, int, float]:
     """(calls, input tokens, dollars) for a real run, WITHOUT calling anything.
-    Tokens are estimated as characters / CHARS_PER_TOKEN, measured on the baseline run."""
+    Tokens are estimated as characters / CHARS_PER_TOKEN, measured on the baseline run,
+    plus the schema each call carries (measured in 3c)."""
     criteria = {c.id: c for c in judge_criteria(rubric)}
     chars = 0
     jobs = _jobs(cases, turns)
     for _, turn, cid, _ in jobs:
         for t in (turn, pad(turn)):
             chars += sum(len(m["content"]) for m in judge_messages(criteria[cid], t))
-    calls = 2 * len(jobs)
-    tokens_in = round(chars / CHARS_PER_TOKEN)
+    calls = 2 * repeats * len(jobs)
+    tokens_in = round(repeats * chars / CHARS_PER_TOKEN) + calls * SCHEMA_TOKENS_PER_CALL
     s = get_settings()
     cost = (tokens_in * s.llm_price_input_per_m + calls * EST_OUTPUT_TOKENS * s.llm_price_output_per_m) / 1_000_000
     return calls, tokens_in, cost
 
 
-async def _main(run: bool) -> int:
+async def _main(run: bool, repeats: int) -> int:
     # As the app does at startup: cold, concurrent plan searches pass the 2 s tool timeout.
     policy_search.warm_up()
     rubric = load_rubric()
     cases = load_cases(rubric)
     turns = list(await asyncio.gather(*(build_turn(c) for c in cases)))
-    calls, tokens_in, cost = estimate(rubric, cases, turns)
-    print(f"A real run: {calls} calls to {judge_model()}, about {tokens_in} input tokens, "
-          f"about ${cost:.4f} (at the llm_price_* settings)")
+    calls, tokens_in, cost = estimate(rubric, cases, turns, repeats)
+    print(f"A real run: {calls} calls to {judge_model()} ({repeats} run{'s' if repeats > 1 else ''} each), "
+          f"about {tokens_in} input tokens, about ${cost:.4f} (at the llm_price_* settings)")
     if not run:
         print("DRY RUN: nothing was sent. Add --run to call the judge (it uses OPENROUTER_API_KEY).")
         return 0
@@ -380,7 +514,7 @@ async def _main(run: bool) -> int:
         print("No OPENROUTER_API_KEY is set: nothing was sent.")
         return 1
     try:
-        results = await run_judge(rubric, cases, turns)
+        results = await run_judge(rubric, cases, turns, repeats)
     finally:
         await llm_agent.close_client()  # close the connections on THIS event loop
     print("\n" + report(rubric, results))
@@ -390,8 +524,12 @@ async def _main(run: bool) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Measure the LLM judge against hand labels.")
     parser.add_argument("--run", action="store_true", help="call the judge model (costs money)")
+    # PYTHON: choices makes argparse refuse 0, 6 or "three" with a clear message,
+    # before anything runs: a typo can't multiply the bill.
+    parser.add_argument("--repeats", type=int, default=DEFAULT_REPEATS, choices=range(1, MAX_REPEATS + 1),
+                        metavar=f"1-{MAX_REPEATS}", help=f"runs per reply (default {DEFAULT_REPEATS})")
     args = parser.parse_args(argv)
-    return asyncio.run(_main(args.run))
+    return asyncio.run(_main(args.run, args.repeats))
 
 
 if __name__ == "__main__":

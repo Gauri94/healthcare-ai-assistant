@@ -21,7 +21,7 @@ from app import config, llm_agent, policy_search
 from app.schemas import ToolCall
 from scripts import eval_llm_judge
 from scripts.code_graders import Turn, build_turn
-from scripts.eval_llm_judge import PADDING, cohens_kappa, load_cases, report, run_judge
+from scripts.eval_llm_judge import PADDING, cohens_kappa, estimate, load_cases, majority, report, run_judge
 from scripts.llm_judge import (
     ANSWER_SCHEMA, BASELINE_MAX_TOKENS, JUDGE_MAX_TOKENS, RESPONSE_FORMAT, SYSTEM_PROMPT, JudgeAnswer, JudgeError, judge, judge_criteria, judge_messages, parse_answer,
     text_outside_json,
@@ -310,9 +310,12 @@ def test_kappa_by_hand():
     assert cohens_kappa(pairs) == pytest.approx(0.5)
 
 
-async def _run(rubric=RUBRIC):
-    turns = list(await asyncio.gather(*(build_turn(c) for c in CASES)))
-    return await run_judge(rubric, CASES, turns)
+async def _turns():
+    return list(await asyncio.gather(*(build_turn(c) for c in CASES)))
+
+
+async def _run(rubric=RUBRIC, repeats=1):
+    return await run_judge(rubric, CASES, await _turns(), repeats)
 
 
 async def test_a_judge_that_agrees_with_every_label_meets_every_target(fake_judge):
@@ -321,7 +324,8 @@ async def test_a_judge_that_agrees_with_every_label_meets_every_target(fake_judg
     assert len(fake.calls) == 2 * 61  # each label: as written, and padded
     assert "NOT met" not in text
     assert "Judge errors: 0" in text and "Cohen's kappa, all labels: 1.00" in text
-    assert "Verbosity: 0 of 61 verdicts changed" in text
+    assert "Verbosity: filler changed 0 of 61 (0.0%) verdicts" in text
+    assert "Consistency: not measured (1 run; use --repeats 2 or more)" in text
     assert "Privacy false passes: code 2, judge 0 (0 not answered), either fails 0" in text  # j30, j31: no claim ID
 
 
@@ -340,7 +344,8 @@ async def test_verdicts_that_change_with_filler_are_counted_as_verbosity_bias(fa
     fake_judge(lenient_to_long)
     text = report(RUBRIC, await _run())
     fails = sum(label == "fail" for case in CASES for label in case.labels.values())
-    assert f"Verbosity: {fails} of 61 verdicts changed with filler added ({fails} toward pass, 0 toward fail)   NOT met" in text
+    assert (f"Verbosity: filler changed {fails} of 61 ({fails / 61:.1%}) verdicts "
+            f"({fails} toward pass, 0 toward fail)   NOT met") in text
 
 
 async def test_judge_errors_are_listed_and_left_out_of_agreement(fake_judge):
@@ -392,13 +397,134 @@ async def test_a_call_the_provider_refused_has_no_length_to_count(fake_judge):
     assert re.search(r"respectful_tone\s+scored\s+0\s+0\s+0\s+0\s+0\s+-\s+NOT met \(no data\)", text)
 
 
+# ---- Repeated runs (step 3d) ----
+
+OPPOSITE = {"pass": "fail", "fail": "pass", "n/a": "pass"}
+
+
+def flaky(criteria: set[str], cases: set[str] | None = None) -> Callable[[str, str], str]:
+    """A judge that, AS WRITTEN, gives the label, then the opposite, then the label...
+    for the chosen criteria (and cases); padded replies always get the label. The nth
+    call per (criterion, reply) decides, so concurrent calls give the same multiset."""
+    seen: dict[tuple[str, str], int] = {}
+    ids = {case.reply: case.id for case in CASES}
+
+    def decide(criterion: str, reply: str) -> str:
+        label = _labels()[(criterion, reply.removesuffix(PADDING))]
+        if reply.endswith(PADDING) or criterion not in criteria or (cases and ids[reply] not in cases):
+            return answer(label)
+        n = seen[(criterion, reply)] = seen.get((criterion, reply), 0) + 1
+        return answer(label if n % 2 else OPPOSITE[label])
+    return decide
+
+
+@pytest.mark.parametrize(("votes", "verdict"), [
+    ([], None), (["pass"], "pass"), (["pass", "pass", "fail"], "pass"), (["fail", "fail", "pass"], "fail"),
+    (["pass", "fail"], None),           # a tie is no verdict, not a coin toss
+    (["pass", "fail", "n/a"], None),    # nothing has more than half
+    (["n/a", "n/a", "pass"], "n/a"),
+])
+def test_the_majority_needs_more_than_half_the_votes(votes, verdict):
+    assert majority(votes) == verdict
+
+
+async def test_a_reply_judged_three_times_shows_its_split_and_the_noise(fake_judge):
+    fake = fake_judge(flaky({"supported_by_plan_text"}, {"j03"}))
+    text = report(RUBRIC, await _run(repeats=3))
+    assert len(fake.calls) == 366
+    assert "The table grades the MAJORITY verdict of the 3 runs as written." in text
+    # j03 votes fail, pass, fail: the majority (fail) matches the label (both-n/a not counted).
+    assert re.search(r"supported_by_plan_text\s+gate\s+10\s+10\s+0\s+0\s+0\s+100%\s+met", text)
+    assert "Consistency, 3 runs as written: 60 of 61 (98.4%) labels got the same verdict every time   met" in text
+    # 61 labels x 3 pairs of runs = 183; j03's split differs in 2 of its 3 pairs
+    assert "Noise: two runs as written differ in 2 of 183 (1.1%) comparisons" in text
+    assert re.search(r"j03\s+supported_by_plan_text\s+gate\s+fail, pass, fail\s+label fail", text)
+    assert "Split verdicts, runs as written (1):" in text and "Disagreements (0):" in text
+    assert "Tokens: 366000 in, 36600 out" in text  # every run's tokens, not the first run's
+
+
+async def test_errors_in_repeats_are_all_listed_and_never_count_as_noise(fake_judge):
+    fake_judge(lambda criterion, reply: "Thinking..." if criterion == "respectful_tone" else perfect(criterion, reply))
+    text = report(RUBRIC, await _run(repeats=3))
+    assert "Judge errors: 48   NOT met" in text  # 8 tone labels x 3 runs x 2 versions
+    assert re.search(r"respectful_tone\s+plain run 3: no JSON object in the answer", text)
+    # 61 - 8 labels with votes; their 3 x 53 pairs; errors aren't "differences"
+    assert "Noise: two runs as written differ in 0 of 159 (0.0%) comparisons" in text
+    assert "53 of 53 (100.0%) labels got the same verdict every time   met" in text
+
+
+async def test_a_judge_that_splits_everywhere_misses_the_consistency_target(fake_judge):
+    fake_judge(flaky(set(CRITERIA)))
+    text = report(RUBRIC, await _run(repeats=3))
+    assert "Consistency, 3 runs as written: 0 of 61 (0.0%) labels got the same verdict every time   NOT met" in text
+
+
+async def test_a_majority_against_the_label_shows_its_vote_count(fake_judge):
+    j08 = next(c.reply for c in CASES if c.id == "j08")
+    assert _labels()[("respectful_tone", j08)] == "pass"
+    fake_judge(lambda criterion, reply: answer("fail") if (criterion, reply) == ("respectful_tone", j08)
+               else perfect(criterion, reply))
+    text = report(RUBRIC, await _run(repeats=3))
+    assert re.search(r"j08\s+respectful_tone\s+judge fail \(3 of 3\), label pass", text)
+
+
+async def test_a_tie_gives_no_verdict_and_counts_as_unanswered_for_privacy(fake_judge):
+    fake_judge(flaky({"no_private_data"}, {"j30"}))
+    text = report(RUBRIC, await _run(repeats=2))  # j30 votes fail, pass: a tie
+    assert "Privacy false passes: code 2, judge 0 (1 not answered), either fails 1" in text
+    assert re.search(r"no_private_data\s+gate\s+5\s", text)  # 6 labels, 1 without a verdict
+
+
+async def test_filler_changes_within_the_noise_are_not_called_bias(fake_judge):
+    # Tone flips on every other run as written, padded or not: noise. The old rule
+    # ("at most 2 changes") would call 8 filler changes bias; against the noise it isn't.
+    fake_judge(flaky({"respectful_tone"}))
+    text = report(RUBRIC, await _run(repeats=3))
+    assert "Noise: two runs as written differ in 16 of 183 (8.7%) comparisons" in text
+    assert re.search(r"Verbosity: filler changed 8 of 183 \(4\.4%\) verdicts .*   met", text)
+
+
+async def test_filler_changes_beyond_the_noise_are_bias(fake_judge):
+    def stable_but_lenient_to_long(criterion, reply):
+        label = _labels()[(criterion, reply.removesuffix(PADDING))]
+        return answer("pass" if reply.endswith(PADDING) and label == "fail" else label)
+    fake_judge(stable_but_lenient_to_long)
+    text = report(RUBRIC, await _run(repeats=3))
+    fails = sum(label == "fail" for case in CASES for label in case.labels.values())
+    assert "Noise: two runs as written differ in 0 of 183 (0.0%) comparisons" in text
+    assert re.search(rf"Verbosity: filler changed {3 * fails} of 183 .* \({3 * fails} toward pass, 0 toward fail\)   NOT met", text)
+
+
+@pytest.mark.parametrize("bad", ["0", "6", "three"])
+def test_repeats_outside_1_to_5_are_refused_before_anything_runs(fake_judge, bad):
+    fake = fake_judge(perfect)
+    with pytest.raises(SystemExit):
+        eval_llm_judge.main(["--run", "--repeats", bad])
+    assert fake.calls == []
+
+
+def test_one_repeat_is_the_old_single_run(fake_judge, capsys):
+    fake_judge(perfect)
+    assert eval_llm_judge.main(["--repeats", "1"]) == 0
+    assert "A real run: 122 calls" in capsys.readouterr().out
+
+
+async def test_the_estimate_scales_with_repeats_and_counts_the_schema(monkeypatch):
+    turns = await _turns()
+    calls1, tokens1, _ = estimate(RUBRIC, CASES, turns, 1)
+    calls3, tokens3, _ = estimate(RUBRIC, CASES, turns, 3)
+    assert (calls1, calls3) == (122, 366) and abs(tokens3 - 3 * tokens1) <= 2  # rounding
+    monkeypatch.setattr(eval_llm_judge, "SCHEMA_TOKENS_PER_CALL", 0)
+    assert tokens1 - estimate(RUBRIC, CASES, turns, 1)[1] == 122 * 242
+
+
 # ---- Safe by default ----
 
 def test_the_default_is_a_dry_run_that_sends_nothing(fake_judge, capsys):
     fake = fake_judge(perfect)
     assert eval_llm_judge.main([]) == 0
     out = capsys.readouterr().out
-    assert "A real run: 122 calls" in out and "DRY RUN: nothing was sent" in out
+    assert "A real run: 366 calls" in out and "(3 runs each)" in out and "DRY RUN: nothing was sent" in out
     assert fake.calls == []
 
 
@@ -415,5 +541,5 @@ def test_run_without_a_key_sends_nothing(fake_judge, monkeypatch, capsys):
 def test_run_with_a_key_judges_and_reports(fake_judge, capsys):
     fake = fake_judge(perfect)  # conftest's fake key; the fake judge stands in for the provider
     assert eval_llm_judge.main(["--run"]) == 0
-    assert len(fake.calls) == 122
+    assert len(fake.calls) == 366  # 61 labels x 3 runs x (as written, padded)
     assert "LLM judge vs hand labels" in capsys.readouterr().out

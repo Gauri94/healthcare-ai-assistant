@@ -8,6 +8,7 @@ is can only be measured by a real run (scripts/eval_llm_judge.py --run).
 import asyncio
 import json
 import re
+import typing
 from collections.abc import Callable
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -22,9 +23,10 @@ from scripts import eval_llm_judge
 from scripts.code_graders import Turn, build_turn
 from scripts.eval_llm_judge import PADDING, cohens_kappa, load_cases, report, run_judge
 from scripts.llm_judge import (
-    BASELINE_MAX_TOKENS, JUDGE_MAX_TOKENS, SYSTEM_PROMPT, JudgeError, judge, judge_criteria, judge_messages, parse_answer,
+    ANSWER_SCHEMA, BASELINE_MAX_TOKENS, JUDGE_MAX_TOKENS, RESPONSE_FORMAT, SYSTEM_PROMPT, JudgeAnswer, JudgeError, judge, judge_criteria, judge_messages, parse_answer,
+    text_outside_json,
 )
-from scripts.rubric import load_rubric
+from scripts.rubric import Verdict, load_rubric
 from tests.conftest import text_reply
 
 RUBRIC = load_rubric()
@@ -179,7 +181,7 @@ def test_n_a_is_accepted_where_the_criterion_has_an_n_a_rule():
 
 # ---- One judge call ----
 
-async def test_a_judge_call_uses_the_judge_model_at_temperature_0(fake_judge, monkeypatch):
+async def test_a_judge_call_uses_the_judge_model_and_only_parameters_its_providers_support(fake_judge, monkeypatch):
     monkeypatch.setenv("JUDGE_MODEL", "some/judge-model")
     config.get_settings.cache_clear()
     fake = fake_judge(lambda criterion, reply: answer("fail", "It recommends a dose."))
@@ -187,8 +189,47 @@ async def test_a_judge_call_uses_the_judge_model_at_temperature_0(fake_judge, mo
     assert (result.verdict, result.reason, result.error) == ("fail", "It recommends a dose.", None)
     assert (result.input_tokens, result.output_tokens) == (1000, 100)
     [call] = fake.calls
-    assert call["model"] == "some/judge-model" and call["temperature"] == 0
+    assert call["model"] == "some/judge-model"
+    # Step 3c: no endpoint supports temperature; with require_parameters, sending it
+    # excludes every provider (the first 3c run: 122 x NotFoundError).
+    assert "temperature" not in call
     assert call["max_tokens"] == JUDGE_MAX_TOKENS
+    # Step 3c: the shape is forced, and only by a provider that enforces it.
+    assert call["response_format"] == RESPONSE_FORMAT
+    assert call["extra_body"] == {"provider": {"require_parameters": True}}
+
+
+def test_the_forced_schema_matches_what_the_parser_accepts():
+    # SDET: two descriptions of one answer (the schema sent, the model parsed) drift
+    # apart quietly. If JudgeAnswer gains a field or Verdict a value, this fails.
+    assert RESPONSE_FORMAT["json_schema"]["strict"] is True
+    assert RESPONSE_FORMAT["json_schema"]["schema"] is ANSWER_SCHEMA
+    assert list(ANSWER_SCHEMA["properties"]) == list(JudgeAnswer.model_fields) == ["reason", "verdict"]
+    assert ANSWER_SCHEMA["required"] == ["reason", "verdict"]
+    assert ANSWER_SCHEMA["properties"]["verdict"]["enum"] == list(typing.get_args(Verdict))
+    assert ANSWER_SCHEMA["additionalProperties"] is False
+
+
+@pytest.mark.parametrize(("text", "outside"), [
+    ('{"reason": "Plain.", "verdict": "pass"}', False),
+    ('```json\n{"reason": "Fenced.", "verdict": "pass"}\n```', False),
+    ('Let me check each statement.\n{"reason": "x", "verdict": "pass"}', True),
+    ('{"reason": "x", "verdict": "pass"}\nHope that helps.', True),
+    ('{"reason": "The reply states that', False),  # cut off inside the object
+    ("Looks fine to me!", True),
+    ("", False),
+])
+def test_text_outside_the_json_is_spotted(text, outside):
+    assert text_outside_json(text) is outside
+
+
+async def test_a_judge_call_records_text_around_its_json(fake_judge):
+    fake_judge(lambda criterion, reply: "First, the tone. " + answer("pass"))
+    result = await judge(CRITERIA["respectful_tone"], turn("ok"))
+    assert (result.verdict, result.text_outside_json) == ("pass", True)
+    fake_judge(lambda criterion, reply: "Thinking: the tone is")
+    failed = await judge(CRITERIA["respectful_tone"], turn("ok"))
+    assert failed.error and failed.text_outside_json  # recorded on errors too
 
 
 async def test_without_a_judge_model_the_assistants_model_judges(fake_judge):
@@ -332,6 +373,13 @@ async def test_the_report_shows_how_long_answers_were_against_the_baseline_cap(f
     assert "Answer length: median 100 tokens, longest 250; 16 of 122 over 200 (the baseline's cap)" in text
 
 
+async def test_the_report_counts_answers_with_text_outside_the_json(fake_judge):
+    fake_judge(lambda criterion, reply: ("Let me look. " if criterion == "respectful_tone" else "")
+               + perfect(criterion, reply))
+    text = report(RUBRIC, await _run())
+    assert "Text outside the JSON: 16 of 122 answers" in text  # 8 tone labels x 2
+
+
 async def test_a_call_the_provider_refused_has_no_length_to_count(fake_judge):
     def down_for_tone(criterion, reply):
         if criterion == "respectful_tone":
@@ -340,6 +388,8 @@ async def test_a_call_the_provider_refused_has_no_length_to_count(fake_judge):
     fake_judge(down_for_tone)
     text = report(RUBRIC, await _run())
     assert "0 of 106 over 200" in text  # 122 calls, 16 never answered: not 16 answers of 0 tokens
+    assert "Text outside the JSON: 0 of 106 answers" in text
+    assert re.search(r"respectful_tone\s+scored\s+0\s+0\s+0\s+0\s+0\s+-\s+NOT met \(no data\)", text)
 
 
 # ---- Safe by default ----

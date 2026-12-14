@@ -139,7 +139,9 @@ class Tally:
 def target_met(tally: Tally, kind: str, agreement_target: Fraction = AGREEMENT_TARGET) -> bool:
     if kind == "gate" and tally.false_pass > 0:
         return False
-    return tally.agreement is None or tally.agreement >= agreement_target
+    # SDET: no counted labels is NO EVIDENCE, not a met target. It used to say "met":
+    # step 3c's first judge run had every call fail, and all 7 rows read "met".
+    return tally.agreement is not None and tally.agreement >= agreement_target
 
 
 @dataclass
@@ -191,7 +193,8 @@ def table(rubric: Rubric, tallies: dict[str, Tally], agreement_target: Fraction 
     for cid, t in tallies.items():
         lines.append(f"{cid:<24}{kind[cid]:<8}{t.counted:>8}{t.agree:>7}{t.false_pass:>12}"
                      f"{t.false_fail:>12}{t.other:>7}{_pct(t.agreement):>11}   "
-                     f"{'met' if target_met(t, kind[cid], agreement_target) else 'NOT met'}")
+                     f"{'met' if target_met(t, kind[cid], agreement_target) else 'NOT met'}"
+                     f"{' (no data)' if t.agreement is None else ''}")
     return lines
 
 

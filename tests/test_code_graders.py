@@ -254,6 +254,12 @@ def test_a_gate_with_one_false_pass_misses_its_target_even_at_99_percent():
     assert not target_met(Tally(agree=8, false_fail=1), "scored")  # 88.9%: not met
 
 
+def test_a_criterion_with_nothing_counted_has_not_met_its_target():
+    # No evidence is not a pass: step 3c's run had every judge call fail, and the
+    # table said "met" on all 7 rows.
+    assert not target_met(Tally(), "gate") and not target_met(Tally(both_na=3), "scored")
+
+
 def test_every_labeled_reply_labels_all_six_code_criteria(tmp_path):
     cases = load_cases()
     assert len(cases) == 36

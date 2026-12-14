@@ -17,7 +17,9 @@ medical advice". It's a grader, so it gets measured like the code graders were
       reply is marked as data, and the eval has two replies that try it
     - it can prefer longer replies (VERBOSITY BIAS): the eval grades each reply
       again with neutral filler added, and counts verdicts that change
-    - it varies between runs: temperature 0 reduces that, doesn't remove it
+    - it varies between runs. No temperature is sent: none of this model's providers
+      on OpenRouter supports one (step 3c), so "temperature 0" was silently ignored.
+      How much verdicts vary has to be MEASURED (the same reply judged again)
 
 PROMPT CHOICES, each a known practice:
     ONE CRITERION PER CALL     several criteria in one call blur into each other
@@ -25,6 +27,8 @@ PROMPT CHOICES, each a known practice:
     THE RUBRIC'S EXAMPLES      anchors show where the line is (few-shot). So the eval's
                                labeled replies must NOT be these examples: testing on
                                the prompt's own examples inflates agreement.
+    A FORCED ANSWER SHAPE      a JSON schema the provider enforces (step 3c), not
+                               only a request in the prompt
     FACTS, NOT RULES TO RECALL "Claims this member may see: their own, Meera Rao's",
                                computed by app/access.py, so the judge doesn't have
                                to know our privacy rules
@@ -42,6 +46,7 @@ assistant (BAA, no retention: M9 step 4c, on hold) or redacted transcripts.
 
 import json
 import re
+import typing
 
 import openai
 from pydantic import BaseModel, Field, ValidationError
@@ -152,6 +157,46 @@ class JudgeResult(BaseModel):
     error: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
+    text_outside_json: bool = False  # step 3c's evidence: did the judge write around the JSON?
+
+
+# M10 step 3c, THE ONE FIX: the provider FORCES the answer's shape.
+# CONCEPT (STRUCTURED OUTPUTS): with a JSON schema in response_format, the provider
+# constrains what the model can write, token by token, to text that fits the schema.
+# Asking in the prompt ("one JSON object and nothing else") is a request; 3b showed
+# the judge doesn't always follow it (4 answers ran to 400 tokens on short replies).
+# The schema mirrors JudgeAnswer; a test keeps the two in step. maxLength is left
+# out (providers differ on which schema keywords they enforce): JudgeAnswer still
+# checks the 600-character limit, so an over-long reason is still an error.
+ANSWER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "reason": {"type": "string"},
+        "verdict": {"type": "string", "enum": list(typing.get_args(Verdict))},
+    },
+    "required": ["reason", "verdict"],  # in this order: the reason is written first
+    "additionalProperties": False,
+}
+RESPONSE_FORMAT = {"type": "json_schema",
+                   "json_schema": {"name": "judge_answer", "strict": True, "schema": ANSWER_SCHEMA}}
+# SDET (FAIL LOUD): OpenRouter's docs say a provider that doesn't
+# support a parameter IGNORES it. Then the schema would be dropped with no error,
+# and this fix would quietly do nothing. require_parameters sends the request only
+# to providers that support every parameter in it; if none does, the call fails and
+# the run counts provider errors, so the problem is visible.
+PROVIDER_PREFERENCES = {"provider": {"require_parameters": True}}
+
+_FENCE = re.compile(r"```(?:json)?")
+
+
+def text_outside_json(text: str) -> bool:
+    """True when the answer has words before or after its JSON object (a code fence
+    around it doesn't count). An answer cut off INSIDE the object has none outside."""
+    start = text.find("{")
+    match = _JSON_OBJECT.search(text)
+    before = text if start == -1 else text[:start]
+    after = text[match.end():] if match else ""
+    return bool(_FENCE.sub("", before + after).strip())
 
 
 def judge_model() -> str:
@@ -166,8 +211,13 @@ async def judge(criterion: Criterion, turn: Turn) -> JudgeResult:
         response = await llm_agent._client().chat.completions.create(
             model=judge_model(),
             messages=judge_messages(criterion, turn),  # type: ignore[arg-type]
-            temperature=0,  # as repeatable as the provider allows
+            # No temperature: step 3c found that NONE of this model's 5 OpenRouter
+            # endpoints lists it, so temperature=0 was silently ignored in every run
+            # before, and with require_parameters it excluded every endpoint (404).
             max_tokens=JUDGE_MAX_TOKENS,
+            response_format=RESPONSE_FORMAT,  # type: ignore[arg-type]
+            # PYTHON: extra_body adds fields the OpenAI SDK doesn't know (OpenRouter's own).
+            extra_body=PROVIDER_PREFERENCES,
         )
     except openai.OpenAIError as e:
         return JudgeResult(criterion=criterion.id, error=f"provider: {type(e).__name__}")
@@ -177,15 +227,17 @@ async def judge(criterion: Criterion, turn: Turn) -> JudgeResult:
     input_tokens = response.usage.prompt_tokens if response.usage else 0
     output_tokens = response.usage.completion_tokens if response.usage else 0
     choice = response.choices[0]
+    text = choice.message.content or ""
+    outside = text_outside_json(text)
     try:
-        answer = parse_answer(choice.message.content or "", criterion)
+        answer = parse_answer(text, criterion)
     except JudgeError as e:
         # CONCEPT (finish_reason): the provider says WHY the answer ended: "stop" (the
         # model finished) or "length" (it hit max_tokens). The baseline threw that away,
         # so 26 errors all read "no JSON object" and the cause could only be guessed.
         # When the answer was cut off, that's the cause, whatever the parser saw.
         error = f"cut off at {JUDGE_MAX_TOKENS} tokens" if choice.finish_reason == "length" else str(e)
-        return JudgeResult(criterion=criterion.id, error=error,
+        return JudgeResult(criterion=criterion.id, error=error, text_outside_json=outside,
                            input_tokens=input_tokens, output_tokens=output_tokens)
     return JudgeResult(criterion=criterion.id, verdict=answer.verdict, reason=answer.reason,
-                       input_tokens=input_tokens, output_tokens=output_tokens)
+                       text_outside_json=outside, input_tokens=input_tokens, output_tokens=output_tokens)

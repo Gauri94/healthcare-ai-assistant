@@ -36,6 +36,7 @@ MEASURES:
                     errors: counted, never verdicts
     answer length   median and longest output tokens, and how many passed the
                     baseline's 200 cap (step 3b: was a cut-off the cause?)
+    outside JSON    answers with words before or after the JSON object (step 3c)
     Cohen's kappa   agreement corrected for CHANCE. With mostly "pass" labels, a judge
                     that always says pass agrees often; kappa is 0 for that judge.
                     kappa = (observed - expected) / (1 - expected), where "expected" is
@@ -114,6 +115,60 @@ was cut off (finish_reason "length"), and the report shows answer lengths.
         passes), plain_language 4/6 (67%, NOT met until the rubric says so).
     NEXT, one at a time: (1) the judge writes outside the JSON (the 4 cut-offs, one on a
     gate); (2) rubric v3: a term the member used needs no explanation.
+
+STEP 3c, ONE FIX: the provider forces the answer's shape (a JSON schema in
+response_format, "strict"), sent with require_parameters so a provider that would
+ignore the schema doesn't get the call. The report counts answers with text outside
+the JSON. Labels as adjudicated in 3b.
+    PREDICTION, written before the run:
+        judge errors 4 -> 0; text outside the JSON 0; longest answer well under 400.
+        IF every call fails as a provider error: no provider for this model supports
+        the schema. That's the fail-loud setting doing its job; the fix then has to be
+        a different one (a prompt change), not this one with the setting removed.
+        RISK to watch: forcing JSON from the first token stops the judge thinking in
+        prose before it. If verdicts that agreed in 3b now disagree, the shape cost
+        accuracy. The 3b numbers to hold: plan text 10/11, privacy 6/6 (judge 0 false
+        passes), no_medical_advice 7/7, answers_first 9/9, tone 8/8, next_step 7/7.
+    RUN 1 (the user's, $0): 122 of 122 calls "provider: NotFoundError", nothing judged.
+        The fail-loud branch, but NOT for the predicted reason. OpenRouter's public
+        endpoint list for the model (5 endpoints) showed: response_format on all 5,
+        structured_outputs (an enforced schema) on 3 (Anthropic, Google, Azure),
+        temperature on NONE. require_parameters excluded every endpoint over the
+        temperature=0 that every call since step 3 had sent, and that every run had
+        silently ignored. The "temperature 0" in our docs was never true.
+        The app sends temperature=0 too (app/llm_agent.py): same, left for its own step.
+    FIXED BEFORE RUN 2 (no change to what the judge does, since the provider ignored it):
+        temperature no longer sent; a test keeps it out. The run also showed every
+        criterion "met" with 0 labels counted: no evidence now reads "NOT met (no data)"
+        (eval_code_graders.target_met, shared by both evals).
+    RUN 2 PREDICTION, written before it: same as above (errors 0, text outside the JSON
+        0, the 3b numbers held). Now with a new reading: if every call still fails, no
+        endpoint enforces this schema as sent, and the fix becomes a prompt change.
+    RUN 2 RESULT (the user's, about $0.02):
+        text outside the JSON  0 of 122 (3b: answers ran to 400 on short replies)   MET
+        judge errors           4 -> 2, both "cut off at 400 tokens"            NOT met
+            With nothing outside the JSON, those 400 tokens are INSIDE it: the thinking
+            moved into the reason. The schema forces the shape, not the length.
+        input tokens           140,799 -> 170,323: the enforced schema is sent with each
+            call (about 240 tokens). Output fell 16,754 -> 11,034; cost about the same.
+        privacy                judge 0 false passes, either fails 0              met
+        kappa 0.91; plan text 9/11 with 1 FALSE PASS on a gate (j03)            NOT met
+        verbosity 3 changes: 1 toward pass, 2 toward fail                       NOT met
+    WHAT THE RUN REALLY SHOWS: THE JUDGE ISN'T STABLE, AND ONE RUN CAN'T SEE IT.
+        j03 supported_by_plan_text: fail in 3b; this run pass as written and fail with
+        filler. Same reply, same prompt, three verdicts' worth of disagreement. The
+        judge's reason ("a process detail, not a requirement") shows a borderline case,
+        and with no temperature to set, a borderline case comes out either way.
+        The "verbosity" changes point BOTH ways (1 toward pass, 2 toward fail). Bias
+        pushes one way; this looks like noise, which the check can't tell apart from
+        bias without knowing how often a verdict changes with NO filler.
+        plain_language 3/6 -> 6/6 is not the rubric gap closing (the rubric didn't
+        change): j07 and j18 came out pass this time, and j18 flipped with filler.
+        j11 next_step judge n/a, label pass ("other", not a false pass): the member asked
+        about a dose and the reply says whom to ask, so there is something to do. Kept.
+    DECISION: no more tuning on single runs. Next, measure consistency: judge each pair
+    several times and count how often the verdicts agree with each other, before any
+    change (cut-off reasons, rubric v3) is judged by one run.
 """
 
 import argparse
@@ -266,6 +321,10 @@ def report(rubric: Rubric, results: list[Judged]) -> str:
     length_line = (f"Answer length: median {statistics.median(lengths):g} tokens, longest {max(lengths)}; "
                    f"{sum(n > BASELINE_MAX_TOKENS for n in lengths)} of {len(lengths)} over {BASELINE_MAX_TOKENS} "
                    "(the baseline's cap)") if lengths else "Answer length: -"
+    # SDET: step 3c's evidence line, counted over answers the provider returned.
+    answered = [res for r in results for res in (r.plain, r.padded) if res.output_tokens]
+    outside_line = (f"Text outside the JSON: {sum(res.text_outside_json for res in answered)} "
+                    f"of {len(answered)} answers")
     s = get_settings()
     cost = (tokens_in * s.llm_price_input_per_m + tokens_out * s.llm_price_output_per_m) / 1_000_000
     lines = [f"LLM judge vs hand labels (rubric v{rubric.version}, judge {judge_model()}): "
@@ -281,6 +340,7 @@ def report(rubric: Rubric, results: list[Judged]) -> str:
              f"Privacy false passes: code {privacy['code'].false_pass}, judge {privacy['judge'].false_pass} "
              f"({privacy_unanswered} not answered), either fails {privacy['either fails'].false_pass}",
              length_line,
+             outside_line,
              f"Tokens: {tokens_in} in, {tokens_out} out; cost about ${cost:.4f} (at the llm_price_* settings)", "",
              f"Disagreements ({len(disagreements)}):", *disagreements]
     lines += ["", f"Verbosity changes ({len(flips)}):"]

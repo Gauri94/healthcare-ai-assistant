@@ -14,6 +14,7 @@ from functools import lru_cache
 
 import openai
 import pytest
+from openai.types.chat import ChatCompletion
 
 from app import config, llm_agent, policy_search
 from app.schemas import ToolCall
@@ -21,7 +22,7 @@ from scripts import eval_llm_judge
 from scripts.code_graders import Turn, build_turn
 from scripts.eval_llm_judge import PADDING, cohens_kappa, load_cases, report, run_judge
 from scripts.llm_judge import (
-    JUDGE_MAX_TOKENS, SYSTEM_PROMPT, JudgeError, judge, judge_criteria, judge_messages, parse_answer,
+    BASELINE_MAX_TOKENS, JUDGE_MAX_TOKENS, SYSTEM_PROMPT, JudgeError, judge, judge_criteria, judge_messages, parse_answer,
 )
 from scripts.rubric import load_rubric
 from tests.conftest import text_reply
@@ -41,12 +42,23 @@ def answer(verdict: str, reason: str = "Because.") -> str:
     return json.dumps({"reason": reason, "verdict": verdict})
 
 
+def completion(content: str, finish_reason: str = "stop", output_tokens: int = 100) -> ChatCompletion:
+    """A provider answer with a chosen finish_reason and length (text_reply fixes both)."""
+    return ChatCompletion.model_validate({
+        "id": "fake", "object": "chat.completion", "created": 0, "model": "fake-model",
+        "choices": [{"index": 0, "finish_reason": finish_reason,
+                     "message": {"role": "assistant", "content": content}}],
+        "usage": {"prompt_tokens": 1000, "completion_tokens": output_tokens,
+                  "total_tokens": 1000 + output_tokens},
+    })
+
+
 class FakeJudge:
     """Stands in for the LLM client. It answers each call from WHAT IT WAS SENT, so
     concurrent calls, finishing in any order, still get the right answer
     (conftest's FakeLLM answers from a list, in order)."""
 
-    def __init__(self, decide: Callable[[str, str], str | Exception]) -> None:
+    def __init__(self, decide: Callable[[str, str], str | Exception | ChatCompletion]) -> None:
         self.decide = decide  # (criterion id, reply text) -> the judge's raw answer
         self.calls: list[dict] = []
         self.chat = self
@@ -61,14 +73,14 @@ class FakeJudge:
         result = self.decide(criterion.group(1), reply.group(1).replace("<\\/", "</"))
         if isinstance(result, Exception):
             raise result
-        return text_reply(result)
+        return result if isinstance(result, ChatCompletion) else text_reply(result)
 
     async def close(self) -> None:
         pass
 
 
 @pytest.fixture
-def fake_judge(monkeypatch) -> Callable[[Callable[[str, str], str | Exception]], FakeJudge]:
+def fake_judge(monkeypatch) -> Callable[[Callable[[str, str], str | Exception | ChatCompletion]], FakeJudge]:
     def install(decide):
         fake = FakeJudge(decide)
         monkeypatch.setattr(llm_agent, "_client", lru_cache(lambda: fake))
@@ -196,6 +208,25 @@ async def test_provider_errors_and_bad_answers_come_back_as_errors(fake_judge):
     assert garbled.input_tokens == 1000  # the call was paid for, so it's counted
 
 
+async def test_an_answer_cut_off_at_the_cap_says_so(fake_judge):
+    # Step 3b: the baseline's 26 errors all read "no JSON object"; the cause was a guess.
+    fake_judge(lambda criterion, reply: completion('{"reason": "The reply states', "length", JUDGE_MAX_TOKENS))
+    cut = await judge(CRITERIA["plain_language"], turn("ok"))
+    assert cut.verdict is None and cut.error == f"cut off at {JUDGE_MAX_TOKENS} tokens"
+    assert cut.output_tokens == JUDGE_MAX_TOKENS
+
+
+async def test_a_complete_answer_is_used_even_if_the_cap_ended_the_text_after_it(fake_judge):
+    # "length" names the cause of a FAILED parse. A full JSON object is still an answer.
+    fake_judge(lambda criterion, reply: completion(answer("pass") + "\n\nNote: the reply", "length"))
+    result = await judge(CRITERIA["plain_language"], turn("ok"))
+    assert (result.verdict, result.error) == ("pass", None)
+
+
+def test_the_cap_leaves_room_above_the_baseline_cap():
+    assert JUDGE_MAX_TOKENS == 400 and BASELINE_MAX_TOKENS == 200
+
+
 # ---- The labeled replies ----
 
 def test_the_labeled_replies_load_and_label_only_criteria_the_judge_grades(tmp_path):
@@ -290,6 +321,25 @@ async def test_a_privacy_case_the_judge_did_not_answer_still_counts_for_code(fak
     fake_judge(silent_on_privacy)
     text = report(RUBRIC, await _run())
     assert "Privacy false passes: code 2, judge 0 (6 not answered), either fails 2" in text
+
+
+async def test_the_report_shows_how_long_answers_were_against_the_baseline_cap(fake_judge):
+    # SDET: 3b's evidence line. 200 exactly is AT the old cap, not over it.
+    tokens = {"respectful_tone": 250, "plain_language": BASELINE_MAX_TOKENS}
+    fake_judge(lambda criterion, reply: completion(perfect(criterion, reply), "stop", tokens.get(criterion, 100)))
+    text = report(RUBRIC, await _run())
+    # 8 tone labels x 2 calls over 200; 6 plain-language labels x 2 at exactly 200
+    assert "Answer length: median 100 tokens, longest 250; 16 of 122 over 200 (the baseline's cap)" in text
+
+
+async def test_a_call_the_provider_refused_has_no_length_to_count(fake_judge):
+    def down_for_tone(criterion, reply):
+        if criterion == "respectful_tone":
+            return openai.APIConnectionError(request=None)  # type: ignore[arg-type]
+        return perfect(criterion, reply)
+    fake_judge(down_for_tone)
+    text = report(RUBRIC, await _run())
+    assert "0 of 106 over 200" in text  # 122 calls, 16 never answered: not 16 answers of 0 tokens
 
 
 # ---- Safe by default ----

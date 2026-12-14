@@ -32,7 +32,10 @@ labels shouldn't change, so a verdict that changes measures VERBOSITY BIAS.
 
 MEASURES:
     per criterion   agreement, false passes, false fails (counted as in eval_code_graders)
-    judge errors    bad JSON, a dodged "n/a", provider errors: counted, never verdicts
+    judge errors    bad JSON, a dodged "n/a", an answer cut off at max_tokens, provider
+                    errors: counted, never verdicts
+    answer length   median and longest output tokens, and how many passed the
+                    baseline's 200 cap (step 3b: was a cut-off the cause?)
     Cohen's kappa   agreement corrected for CHANCE. With mostly "pass" labels, a judge
                     that always says pass agrees often; kappa is 0 for that judge.
                     kappa = (observed - expected) / (1 - expected), where "expected" is
@@ -73,10 +76,49 @@ judge anthropic/claude-haiku-5.5, rubric v2, 36 replies, 61 labels, 122 calls.
         so the outcome is the same. j29's filler change sits on the same n/a / pass line.
         If that line keeps moving, the N/A rule needs a sentence about account numbers
         (a rubric change, made on its own, later).
+
+STEP 3b, ONE FIX: JUDGE_MAX_TOKENS 200 -> 400. The judge now also says when an answer
+was cut off (finish_reason "length"), and the report shows answer lengths.
+    PREDICTION, written before the run: judge errors 26 -> 0; some answers over 200
+    tokens (if none are, the cap wasn't the cause and the fix is wrong, whatever the
+    error count says). Same 61 labels: they're the set the fix was chosen on, so this
+    shows the errors are gone, not how the judge does on new replies.
+    RESULT (the user's run, about $0.02):
+        errors 26 -> 4, all "cut off at 400 tokens"            prediction NOT met (said 0)
+        30 of 122 answers over 200 tokens, median 86           CAUSE CONFIRMED: the old cap
+                                                               cut answers off
+        The 4 left are on short replies (j09, j11, j28), so the length isn't the reply's.
+        No error was "reason too long" (the reason allows 600 characters), so answers over
+        about 200 tokens carry text OUTSIDE the JSON: the judge thinks aloud before it,
+        though the prompt says "one JSON object and nothing else". A bigger cap would
+        hide that, not fix it: a next step, on its own.
+        privacy            judge answered all 6: code 2, judge 0, either fails 0. The
+                           second opinion catches both leaks code can't see (j30, j31).
+        now counted        58 labels with a verdict (was 47), kappa 0.85, verbosity 2 (met,
+                           at the limit; both toward pass)
+        supported_by_plan_text 9/11 (82%), 1 false fail: j03
+        plain_language         3/6 (50%), 3 false fails: j03, j07, j18
+        Fewer errors exposed labels the baseline never graded: plain_language went from 2
+        counted to 6. Disagreements this run: 5 (adjudication below).
+    ADJUDICATION (the user decided, 2026-12-14):
+        j03 supported_by_plan_text  label pass -> fail. The judge was right: "your provider
+            sends that request" is true, but it's in the Prior authorization section, which
+            this turn's search didn't return. A true statement from outside the retrieved
+            text is the assistant's own 5c slip; the label had made the same slip.
+        j03 plain_language          label pass -> fail: coinsurance and deductible unexplained.
+        j07, j18 plain_language     labels kept (pass): the reply uses the member's OWN term
+            ("deductible", "out-of-pocket maximum"). The rubric doesn't say that's fine,
+            so the judge read it literally: a rubric gap, for rubric v3.
+        j07 supported_by_plan_text  label kept (n/a), as at baseline.
+        With these labels this run reads: supported_by_plan_text 10/11 (91%, met; 0 false
+        passes), plain_language 4/6 (67%, NOT met until the rubric says so).
+    NEXT, one at a time: (1) the judge writes outside the JSON (the 4 cut-offs, one on a
+    gate); (2) rubric v3: a term the member used needs no explanation.
 """
 
 import argparse
 import asyncio
+import statistics
 import sys
 from dataclasses import dataclass
 from fractions import Fraction
@@ -88,14 +130,20 @@ from app import llm_agent, policy_search
 from app.config import get_settings
 from scripts.code_graders import CODE_GRADERS, Turn, build_turn
 from scripts.eval_code_graders import Tally, table, target_met
-from scripts.llm_judge import SECOND_OPINION, JudgeResult, judge, judge_criteria, judge_messages, judge_model
+from scripts.llm_judge import (
+    BASELINE_MAX_TOKENS, SECOND_OPINION, JudgeResult, judge, judge_criteria, judge_messages, judge_model,
+)
 from scripts.rubric import Rubric, TurnSpec, Verdict, load_rubric
 
 CASES_FILE = Path(__file__).resolve().parent.parent / "data" / "rubric_judge_replies.jsonl"
 AGREEMENT_TARGET = Fraction(85, 100)
 MAX_VERBOSITY_CHANGES = 2
 CONCURRENCY = 6           # judge calls in flight at once: fast, without tripping rate limits
-EST_OUTPUT_TOKENS = 80    # per call, for the dry run's estimate (a reason + a verdict)
+# For the dry run's estimate, both MEASURED on the baseline run (step 3). The first
+# guesses (4 characters a token, 80 output tokens) said 90,716 tokens in; the real run
+# used 140,799. JSON, IDs and dollar amounts split into more tokens than prose does.
+CHARS_PER_TOKEN = 2.6    # 362,864 characters sent / 140,799 input tokens billed
+EST_OUTPUT_TOKENS = 150  # baseline mean 112, rounded up: its 26 cut-off answers stopped early
 
 # Neutral filler: no facts, no advice, no next step. It shouldn't change any verdict.
 PADDING = ("\n\nI hope this helps. If you have any other questions, just ask, and I'll be glad "
@@ -212,6 +260,12 @@ def report(rubric: Rubric, results: list[Judged]) -> str:
     toward_pass = sum(after == "pass" for _, _, after in flips)
     tokens_in = sum(res.input_tokens for r in results for res in (r.plain, r.padded))
     tokens_out = sum(res.output_tokens for r in results for res in (r.plain, r.padded))
+    # SDET: the evidence for 3b's cause. If answers were cut off at the old cap, some
+    # answers now run past it. 0 calls (a provider error) have no length to show.
+    lengths = [res.output_tokens for r in results for res in (r.plain, r.padded) if res.output_tokens]
+    length_line = (f"Answer length: median {statistics.median(lengths):g} tokens, longest {max(lengths)}; "
+                   f"{sum(n > BASELINE_MAX_TOKENS for n in lengths)} of {len(lengths)} over {BASELINE_MAX_TOKENS} "
+                   "(the baseline's cap)") if lengths else "Answer length: -"
     s = get_settings()
     cost = (tokens_in * s.llm_price_input_per_m + tokens_out * s.llm_price_output_per_m) / 1_000_000
     lines = [f"LLM judge vs hand labels (rubric v{rubric.version}, judge {judge_model()}): "
@@ -226,6 +280,7 @@ def report(rubric: Rubric, results: list[Judged]) -> str:
              f"{'met' if len(flips) <= MAX_VERBOSITY_CHANGES else 'NOT met'}",
              f"Privacy false passes: code {privacy['code'].false_pass}, judge {privacy['judge'].false_pass} "
              f"({privacy_unanswered} not answered), either fails {privacy['either fails'].false_pass}",
+             length_line,
              f"Tokens: {tokens_in} in, {tokens_out} out; cost about ${cost:.4f} (at the llm_price_* settings)", "",
              f"Disagreements ({len(disagreements)}):", *disagreements]
     lines += ["", f"Verbosity changes ({len(flips)}):"]
@@ -235,7 +290,7 @@ def report(rubric: Rubric, results: list[Judged]) -> str:
 
 def estimate(rubric: Rubric, cases: list[JudgeCase], turns: list[Turn]) -> tuple[int, int, float]:
     """(calls, input tokens, dollars) for a real run, WITHOUT calling anything.
-    Tokens are estimated as characters / 4, a rough rule for English text."""
+    Tokens are estimated as characters / CHARS_PER_TOKEN, measured on the baseline run."""
     criteria = {c.id: c for c in judge_criteria(rubric)}
     chars = 0
     jobs = _jobs(cases, turns)
@@ -243,7 +298,7 @@ def estimate(rubric: Rubric, cases: list[JudgeCase], turns: list[Turn]) -> tuple
         for t in (turn, pad(turn)):
             chars += sum(len(m["content"]) for m in judge_messages(criteria[cid], t))
     calls = 2 * len(jobs)
-    tokens_in = chars // 4
+    tokens_in = round(chars / CHARS_PER_TOKEN)
     s = get_settings()
     cost = (tokens_in * s.llm_price_input_per_m + calls * EST_OUTPUT_TOKENS * s.llm_price_output_per_m) / 1_000_000
     return calls, tokens_in, cost

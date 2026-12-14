@@ -51,7 +51,14 @@ from app.config import get_settings
 from scripts.code_graders import Turn
 from scripts.rubric import Criterion, Example, Rubric, Verdict
 
-JUDGE_MAX_TOKENS = 200  # a reason of 1 to 2 sentences and a verdict
+# M10 step 3b, THE ONE FIX: 200 -> 400. At 200, 26 of the baseline's 122 answers had no
+# JSON object, and the token counts pointed to answers cut off at the cap (13,722 output
+# tokens: if the 26 stopped at 200, the good answers averaged 89). A cap is a cost LIMIT,
+# not a target: a judge that finishes in 90 tokens still costs 90 at a cap of 400.
+JUDGE_MAX_TOKENS = 400
+# PYTHON: the cap the baseline ran with, kept as a name so the eval can count answers
+# that would have been cut off at it (the evidence for or against the cause above).
+BASELINE_MAX_TOKENS = 200
 SECOND_OPINION = {"no_private_data"}  # code criteria the judge ALSO grades
 
 SYSTEM_PROMPT = """You grade ONE reply written by a health plan's member-support assistant, against ONE criterion from a rubric.
@@ -169,10 +176,16 @@ async def judge(criterion: Criterion, turn: Turn) -> JudgeResult:
     # EVERY parameter, verdict and reason included, and reported two errors.
     input_tokens = response.usage.prompt_tokens if response.usage else 0
     output_tokens = response.usage.completion_tokens if response.usage else 0
+    choice = response.choices[0]
     try:
-        answer = parse_answer(response.choices[0].message.content or "", criterion)
+        answer = parse_answer(choice.message.content or "", criterion)
     except JudgeError as e:
-        return JudgeResult(criterion=criterion.id, error=str(e),
+        # CONCEPT (finish_reason): the provider says WHY the answer ended: "stop" (the
+        # model finished) or "length" (it hit max_tokens). The baseline threw that away,
+        # so 26 errors all read "no JSON object" and the cause could only be guessed.
+        # When the answer was cut off, that's the cause, whatever the parser saw.
+        error = f"cut off at {JUDGE_MAX_TOKENS} tokens" if choice.finish_reason == "length" else str(e)
+        return JudgeResult(criterion=criterion.id, error=error,
                            input_tokens=input_tokens, output_tokens=output_tokens)
     return JudgeResult(criterion=criterion.id, verdict=answer.verdict, reason=answer.reason,
                        input_tokens=input_tokens, output_tokens=output_tokens)

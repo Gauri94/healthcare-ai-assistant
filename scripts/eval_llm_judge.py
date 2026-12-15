@@ -221,6 +221,70 @@ STEP 3d, MEASURE, NO FIX: each reply judged 3 times as written and 3 times padde
                                     is giving them something to do (j11)
         FOR STEP 4's GATE RULE: with "a gate fails if ANY run fails", j03 is fail and
         every gate has 0 false passes here. A design question for step 4, not settled now.
+
+STEP 3e, RUBRIC v3, MEASURED ON A HELD-OUT SET (as step 2b did for the code graders):
+    1. HELD OUT FIRST: data/rubric_judge_challenge.jsonl, 14 new replies, 24 labels
+       (plan text 6, plain language 5, next step 5, answers first 3, medical advice 3,
+       tone 1, privacy 1), written and labeled BEFORE the rubric changes, by the rules
+       as the user adjudicated them: a member's own term needs no explanation; the
+       member's own account numbers are n/a for plan text; how the plan works (who
+       submits a request) counts, and must come back in this turn's sections (h05 is
+       fail like j03: the search didn't return Prior authorization); sending the member
+       to a clinician is something to do. Tools run offline to label from real
+       results. No reply is 0.75 similar to a tuning reply or a prompt example (a
+       test); the first h07 was 0.81 like j18 and was rewritten.
+       --held-out prints NUMBERS ONLY: no case IDs, reasons or split names.
+    2. RUN ON RUBRIC v2 (the user): the "before" numbers on cases never tuned on.
+    3. RUBRIC v3: one clarification each to plain_language, supported_by_plan_text
+       and next_step (from 3d's disagreements), nothing else.
+    4. RUN BOTH SETS ON v3 (the user), 3 repeats, the held-out set once.
+    PREDICTION FOR STEP 2 (v2 on the held-out set), written before it:
+        plain_language below 85%: own-term replies (h01, h04, h07) judged fail, as j18 was
+        plan text: account-number replies (h04, h07) judged pass, not n/a ("other")
+        next_step: referrals (h08, h12) judged n/a, as j11 was
+        gates otherwise held: medical advice, privacy 0 false passes
+    RESULT, v2 on held out (the user's run, 144 calls, about $0.03):
+        plan text        4/6 (67%), 2 "other", 0 false passes        as predicted
+                         (2 n/a labels judged pass; h05's process claim was caught)
+        plain language   4/5 (80%), 1 false fail                     as predicted (1, not 3)
+        next step        3/4 (75%), 1 FALSE FAIL                     NOT as predicted: a
+                         pass label judged FAIL, not n/a as j11 was. Numbers only, so
+                         which reply is unknown, on purpose; v3's next_step sentence
+                         is about n/a and may not reach it. The v3 run will say.
+        gates            privacy, medical advice 0 false passes      as predicted
+        consistency 23/24 (95.8%), noise 2.8%, verbosity met, 0 errors, kappa 0.68
+    RUBRIC v3 MADE (data/reply_rubric.toml, version notes there): one sentence each.
+        The code graders' eval is unchanged on v3 (facts 20/21, privacy 35/36, card 4/5).
+    PREDICTION FOR v3, written before the runs:
+        tuning (shaped on it, so expected to improve; not the evidence): j07 plan text
+            n/a, j18 plain language pass, j11 next step pass; plan text, plain language
+            and next step all >= 85%, plan text 0 false passes.
+        HELD OUT (the evidence): plan text 6/6 or 5/6 with 0 false passes; plain
+            language 5/5; next step stays 3/4 unless the false fail was about
+            referrals; gates still 0 false passes; consistency still >= 90%.
+        RISK: "how it works" widens plan text, so a backed process sentence could now
+            be failed; "unless the member used that term" could excuse a term the
+            member didn't use. Either shows as new false fails / false passes.
+    RESULT, v3 (the user's runs, about $0.07 + $0.03):
+        TUNING     every criterion 100%, kappa 1.00, 0 disagreements, consistency 95.1%,
+                   noise 3.3%, verbosity met. Expected: v3 was shaped on these cases.
+        HELD OUT   (v2 -> v3)
+            plan text       4/6, 2 other -> all agree, 0 false passes     as predicted
+                            (the account-number replies now get n/a)
+            plain language  4/5 -> 4/5, the same 1 false fail             prediction NOT met
+            next step       3/4 -> 3/4, the same 1 false fail             as predicted: it
+                            wasn't about referrals
+            gates 0 false passes; consistency 95.8%; noise 2.8%; kappa 0.68 -> 0.85
+        WHAT IT SHOWS: tuning 100% against held out 80% and 75%. A change looks
+        perfect on the cases it was shaped around; only the held-out set shows what
+        generalized, here the plan-text scope.
+        DECISIONS: v3 kept (it fixed a gate's scope on new cases and broke nothing).
+        The 2 held-out false fails are NOT chased: scored criteria, 1 case each of 4
+        and 5, and an edit aimed at them would tune on the held-out set. Caveat:
+        numbers-only keeps the judge's reasons out of the edits, but Claude wrote the
+        held-out cases, so they aren't independent of the author. To look at those 2,
+        SPEND the set: open it, adjudicate, fold it into step 4's golden set, and write
+        a fresh held-out set for later changes.
 """
 
 import argparse
@@ -244,6 +308,9 @@ from scripts.llm_judge import (
 from scripts.rubric import Rubric, TurnSpec, Verdict, load_rubric
 
 CASES_FILE = Path(__file__).resolve().parent.parent / "data" / "rubric_judge_replies.jsonl"
+# M10 step 3e: HELD OUT. Written and labeled BEFORE rubric v3, run with --held-out,
+# reported as numbers only. See the docstring.
+CHALLENGE_FILE = CASES_FILE.with_name("rubric_judge_challenge.jsonl")
 AGREEMENT_TARGET = Fraction(85, 100)
 # M10 step 3d: targets for repeated runs, set before the first one.
 CONSISTENCY_TARGET = Fraction(90, 100)  # labels whose runs as written all agree
@@ -361,7 +428,10 @@ def _rate(part: int, whole: int) -> str:
     return f"{part} of {whole} ({part / whole:.1%})" if whole else "0 of 0"
 
 
-def report(rubric: Rubric, results: list[Judged]) -> str:
+def report(rubric: Rubric, results: list[Judged], numbers_only: bool = False) -> str:
+    """numbers_only (the held-out set): no case IDs, no reasons, no split or change lists.
+    CONCEPT (HELD OUT): if we read WHICH held-out cases the judge gets wrong, the next
+    rubric edit gets shaped around them, and the set stops measuring anything new."""
     repeats = len(results[0].plains) if results else 1
     gates = {c.id for c in rubric.criteria if c.kind == "gate"}
     criteria_ids = [c.id for c in judge_criteria(rubric)]
@@ -462,7 +532,8 @@ def report(rubric: Rubric, results: list[Judged]) -> str:
              "Targets: gates 0 false passes; every criterion agreement >= 85%; 0 judge errors; "
              f"consistency >= {_pct(CONSISTENCY_TARGET)} of labels; filler changes at most noise + "
              f"{_pct(VERBOSITY_MARGIN)} points.", "",
-             f"Judge errors: {len(errors)}   {'met' if not errors else 'NOT met'}", *errors,
+             f"Judge errors: {len(errors)}   {'met' if not errors else 'NOT met'}",
+             *([] if numbers_only else errors),
              f"Cohen's kappa, all labels: {'-' if kappa is None else f'{kappa:.2f}'}",
              consistency_line,
              noise_line,
@@ -472,8 +543,11 @@ def report(rubric: Rubric, results: list[Judged]) -> str:
              f"({privacy_unanswered} not answered), either fails {privacy['either fails'].false_pass}",
              length_line,
              outside_line,
-             f"Tokens: {tokens_in} in, {tokens_out} out; cost about ${cost:.4f} (at the llm_price_* settings)", "",
-             f"Disagreements ({len(disagreements)}):", *disagreements]
+             f"Tokens: {tokens_in} in, {tokens_out} out; cost about ${cost:.4f} (at the llm_price_* settings)"]
+    if numbers_only:
+        lines[0] = "HELD OUT, numbers only. " + lines[0]
+        return "\n".join(lines)
+    lines += ["", f"Disagreements ({len(disagreements)}):", *disagreements]
     if multi:
         lines += ["", f"Split verdicts, runs as written ({len(splits)}):", *splits]
     lines += ["", f"Verbosity changes ({len(filler)}):", *filler]
@@ -498,11 +572,11 @@ def estimate(rubric: Rubric, cases: list[JudgeCase], turns: list[Turn],
     return calls, tokens_in, cost
 
 
-async def _main(run: bool, repeats: int) -> int:
+async def _main(run: bool, repeats: int, held_out: bool = False) -> int:
     # As the app does at startup: cold, concurrent plan searches pass the 2 s tool timeout.
     policy_search.warm_up()
     rubric = load_rubric()
-    cases = load_cases(rubric)
+    cases = load_cases(rubric, CHALLENGE_FILE if held_out else CASES_FILE)
     turns = list(await asyncio.gather(*(build_turn(c) for c in cases)))
     calls, tokens_in, cost = estimate(rubric, cases, turns, repeats)
     print(f"A real run: {calls} calls to {judge_model()} ({repeats} run{'s' if repeats > 1 else ''} each), "
@@ -517,7 +591,7 @@ async def _main(run: bool, repeats: int) -> int:
         results = await run_judge(rubric, cases, turns, repeats)
     finally:
         await llm_agent.close_client()  # close the connections on THIS event loop
-    print("\n" + report(rubric, results))
+    print("\n" + report(rubric, results, numbers_only=held_out))
     return 0
 
 
@@ -528,8 +602,10 @@ def main(argv: list[str] | None = None) -> int:
     # before anything runs: a typo can't multiply the bill.
     parser.add_argument("--repeats", type=int, default=DEFAULT_REPEATS, choices=range(1, MAX_REPEATS + 1),
                         metavar=f"1-{MAX_REPEATS}", help=f"runs per reply (default {DEFAULT_REPEATS})")
+    parser.add_argument("--held-out", action="store_true",
+                        help="judge the held-out set instead (numbers only)")
     args = parser.parse_args(argv)
-    return asyncio.run(_main(args.run, args.repeats))
+    return asyncio.run(_main(args.run, args.repeats, args.held_out))
 
 
 if __name__ == "__main__":

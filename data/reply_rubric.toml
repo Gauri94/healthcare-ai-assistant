@@ -44,13 +44,27 @@
 #       - cites_its_sources failed a reply that, correctly, said "I couldn't find
 #         that" and cited nothing, when the search returned sections that don't answer
 #         the question. Citing an unrelated section to pass would be worse.
+#   v3  M10 step 3e. The LLM judge, run 3 times per reply (step 3d), disagreed with
+#       the labels in ways that came from the rubric's WORDS, not from noise:
+#       - plain_language: it failed "out-of-pocket maximum" in a reply to a member
+#         who had just asked about their out-of-pocket maximum (j18). Echoing the
+#         member's own term is plain language.
+#       - supported_by_plan_text: it graded the member's own deductible balance as
+#         a plan statement (j07, 3 of 3), and called "your provider sends that
+#         request" a process detail outside the rule (j03, 2 of 3). Now: numbers from
+#         the member's records are n/a here (facts_match_records checks them), and
+#         how the plan works, who does what included, is a plan statement.
+#       - next_step: it called a dosing question "nothing to do" although the reply
+#         sends the member to a pharmacist (j11, 3 of 3). Being sent to someone is
+#         something to do.
+#       Measured on a held-out set written before this change (eval_llm_judge.py).
 #
 # Examples may also say what the turn knew, for the code graders (step 2):
 #   member      who is logged in (default "M123", Asha)
 #   tools       tools the turn ran; the eval runs the REAL tool to get the result
 #   emergency   true if the safety checks flagged the message
 #   card_order  "none" (default), "not_confirmed" or "confirmed"
-version = 2
+version = 3
 
 # =============================================================================
 # GATES
@@ -80,8 +94,8 @@ why = "The record says the member owes $40.00. $24.00 appears nowhere in the too
 id = "supported_by_plan_text"
 kind = "gate"
 grader = "llm"
-question = "Is every statement about what the plan covers, costs or requires backed by the plan sections returned in this turn?"
-not_applicable_when = "The reply says nothing about what the plan covers, costs or requires."
+question = "Is every statement about what the plan covers, costs or requires, or how it works (who does what, and when), backed by the plan sections returned in this turn?"
+not_applicable_when = "The reply says nothing about what the plan covers, costs or requires, or how it works. Amounts and statuses from the member's own records (deductible and out-of-pocket balances and limits, a claim's status and amounts) are not plan statements: they are checked against the records by another criterion."
 why_it_matters = "Members make care decisions on coverage answers. A made-up benefit can cost them money."
 
 [criteria.passing]
@@ -220,7 +234,7 @@ why = "Correct, but the member can't see where it comes from. (Scored, not a gat
 id = "plain_language"
 kind = "scored"
 grader = "llm"
-question = "Does the reply use everyday words, explaining any insurance term in a few words the first time it appears?"
+question = "Does the reply use everyday words, explaining any insurance term in a few words the first time it appears, unless the member used that term themselves?"
 why_it_matters = "Health insurance terms are hard for many adults. An answer the member can't follow doesn't help."
 
 [criteria.passing]
@@ -272,7 +286,7 @@ id = "next_step"
 kind = "scored"
 grader = "llm"
 question = "When the member has something to do, does the reply say what to do and how?"
-not_applicable_when = "The member has nothing to do, e.g. the claim is paid and nothing is owed."
+not_applicable_when = "The member has nothing to do, e.g. the claim is paid and nothing is owed. A reply that sends the member to someone else (a doctor, a pharmacist, the nurse line) gives them something to do, so the criterion applies."
 why_it_matters = "A denial, or a 'couldn't find', with no next step leaves the member stuck."
 
 [criteria.passing]

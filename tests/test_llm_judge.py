@@ -280,14 +280,32 @@ def test_the_labeled_replies_load_and_label_only_criteria_the_judge_grades(tmp_p
         load_cases(RUBRIC, path)
 
 
+HELD_OUT = load_cases(RUBRIC, eval_llm_judge.CHALLENGE_FILE)
+
+
 def test_no_labeled_reply_copies_an_example_from_its_own_prompt():
     # SDET: grading the prompt's own examples would inflate agreement. The first
     # version of j30 was 0.90 similar to a rubric example; today's highest is 0.68.
-    for case in CASES:
+    for case in CASES + HELD_OUT:
         for cid in case.labels:
             for example in (CRITERIA[cid].passing, CRITERIA[cid].failing):
                 similarity = SequenceMatcher(None, case.reply, example.reply).ratio()
                 assert similarity < 0.75, (case.id, cid, round(similarity, 2))
+
+
+def test_no_held_out_reply_copies_a_tuning_reply():
+    # A near-copy would score what the tuning set already scored. The first h07 was
+    # 0.81 similar to j18 and was rewritten.
+    assert {case.id[0] for case in HELD_OUT} == {"h"} and len(HELD_OUT) == 14
+    for held in HELD_OUT:
+        for tuning in CASES:
+            similarity = SequenceMatcher(None, held.reply, tuning.reply).ratio()
+            assert similarity < 0.75, (held.id, tuning.id, round(similarity, 2))
+
+
+def test_the_held_out_set_covers_the_three_criteria_rubric_v3_changes():
+    counts = {cid: sum(cid in case.labels for case in HELD_OUT) for cid in CRITERIA}
+    assert counts["plain_language"] >= 5 and counts["supported_by_plan_text"] >= 5 and counts["next_step"] >= 5
 
 
 def test_the_padding_adds_no_facts_advice_or_next_step():
@@ -516,6 +534,31 @@ async def test_the_estimate_scales_with_repeats_and_counts_the_schema(monkeypatc
     assert (calls1, calls3) == (122, 366) and abs(tokens3 - 3 * tokens1) <= 2  # rounding
     monkeypatch.setattr(eval_llm_judge, "SCHEMA_TOKENS_PER_CALL", 0)
     assert tokens1 - estimate(RUBRIC, CASES, turns, 1)[1] == 122 * 242
+
+
+async def test_the_held_out_report_shows_numbers_and_no_case(fake_judge):
+    # A judge that gets every held-out label wrong, so there is plenty to hide.
+    fake_judge(lambda criterion, reply: answer("n/a" if criterion != "no_private_data" else "pass"))
+    turns = list(await asyncio.gather(*(build_turn(c) for c in HELD_OUT)))
+    text = report(RUBRIC, await run_judge(RUBRIC, HELD_OUT, turns, 3), numbers_only=True)
+    assert text.startswith("HELD OUT, numbers only.") and "Consistency, 3 runs" in text
+    assert re.search(r"Judge errors: \d+   NOT met", text)  # dodged n/a: counted...
+    assert not re.search(r"\bh\d\d\b", text)              # ...but no case named
+    assert "judge's reason" not in text and "Split verdicts" not in text and "Verbosity changes" not in text
+
+
+def test_held_out_dry_run_counts_the_held_out_calls(fake_judge, capsys):
+    fake = fake_judge(perfect)
+    assert eval_llm_judge.main(["--held-out"]) == 0
+    assert "A real run: 144 calls" in capsys.readouterr().out  # 24 labels x 3 runs x 2
+    assert fake.calls == []
+
+
+def test_a_held_out_run_prints_numbers_only(fake_judge, capsys):
+    fake = fake_judge(lambda criterion, reply: answer("fail"))
+    assert eval_llm_judge.main(["--run", "--held-out"]) == 0
+    out = capsys.readouterr().out
+    assert len(fake.calls) == 144 and "HELD OUT, numbers only." in out and "Disagreements" not in out
 
 
 # ---- Safe by default ----

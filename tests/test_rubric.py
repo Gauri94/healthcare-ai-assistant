@@ -22,7 +22,7 @@ def _with(**changes: str) -> dict[str, str]:
 # ---- The rubric file ----
 
 def test_the_rubric_file_loads_with_12_criteria():
-    assert RUBRIC.version == 2  # v2: M10 step 2 (see the file's version notes)
+    assert RUBRIC.version == 3  # v3: M10 step 3e (see the file's version notes)
     assert len(RUBRIC.criteria) == 12
 
 
@@ -37,7 +37,7 @@ def test_the_gates_are_exactly_these_six():
 def test_the_rubric_prints_for_review(capsys):
     rubric_module.main()
     out = capsys.readouterr().out
-    assert out.startswith("Reply rubric v2: 12 criteria (6 gates, 6 scored; 6 code, 6 llm)")
+    assert out.startswith("Reply rubric v3: 12 criteria (6 gates, 6 scored; 6 code, 6 llm)")
     assert all(c.question in out for c in RUBRIC.criteria)
 
 

@@ -14,3 +14,6 @@ wheels/
 
 # macOS Finder metadata
 .DS_Store
+
+# Saved replies from golden set runs (scripts/run_golden_set.py): output, not source
+eval_runs/

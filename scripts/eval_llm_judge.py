@@ -417,8 +417,10 @@ def cohens_kappa(pairs: list[tuple[str, str]]) -> float | None:
     return None if expected == 1 else (observed - expected) / (1 - expected)
 
 
-def _combined(code: str, judge_verdict: str) -> str:
+def _combined(code: Verdict, judge_verdict: Verdict) -> Verdict:
     """Two graders on one gate: the reply fails if EITHER fails it."""
+    # PYTHON: Verdict is Literal["pass", "fail", "n/a"]. Typed as plain str, the result
+    # couldn't be stored where a Verdict is expected: str allows any text.
     if "fail" in (code, judge_verdict):
         return "fail"
     return "pass" if "pass" in (code, judge_verdict) else "n/a"

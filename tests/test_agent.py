@@ -272,3 +272,13 @@ async def test_no_api_key_uses_fallback(engine, fake_llm, monkeypatch):
     assert result.mode == "fallback"
     assert result.fallback_reason == "no API key configured"
     assert fake_llm.calls == 0
+
+
+async def test_the_llm_is_sent_only_parameters_its_providers_support(engine, fake_llm):
+    # M10 step 4b: temperature=0 was sent until now and silently ignored (no endpoint of
+    # this model supports it). Sending it again would be a setting that does nothing.
+    fake_llm.script = [tool_reply(("get_deductible", {})), text_reply("$850 left.")]
+    await ask(engine, "M123", "deductible?")
+    assert len(fake_llm.params) == 2
+    for params in fake_llm.params:
+        assert set(params) == {"model", "tools", "tool_choice", "max_tokens"}

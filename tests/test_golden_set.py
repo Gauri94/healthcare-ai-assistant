@@ -195,6 +195,8 @@ def test_a_full_run_saves_every_reply_with_what_produced_it(fake_llm, runs_dir, 
     [path] = runs_dir.iterdir()
     meta, records = load_run(path)
     assert [r.case_id for r in records] == [c.id for c in CASES]
+    # Step 4b: the question travels with the reply, so an edited question is noticed.
+    assert [(r.member, r.message) for r in records] == [(c.member, c.message) for c in CASES]
     assert meta.cases == 50 and meta.model == config.get_settings().llm_model and meta.engine == "langgraph"
     assert re.fullmatch(r"[0-9a-f]{7,}", meta.git_commit) and len(meta.golden_set_sha) == 12
     assert meta.eval_date == "2026-12-08"

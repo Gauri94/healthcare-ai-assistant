@@ -214,7 +214,11 @@ async def chat_completion(member_id: str, messages: list[dict], tools: list[dict
         messages=sent,  # type: ignore[arg-type]  (plain dicts are fine at runtime)
         tools=tools,   # type: ignore[arg-type]
         tool_choice="auto",          # the model decides: tools or a text answer
-        temperature=0,               # CONCEPT: low randomness = consistent, factual replies
+        # M10 step 4b: no temperature. Until now this sent temperature=0 ("consistent,
+        # factual replies"), but none of this model's endpoints supports it, and an
+        # unsupported parameter is ignored without an error (found in M10 step 3c). So
+        # replies always varied between runs; removing it changes the code's claim, not
+        # its behavior. What keeps replies factual: tools, grounding, the citation check.
         max_tokens=s.llm_max_tokens,
     )
     for choice in response.choices:

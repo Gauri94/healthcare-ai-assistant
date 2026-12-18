@@ -9,7 +9,7 @@ CONCEPT (GRADE THE GRADER): a grader is a classifier (pass / fail / n/a), so it 
 measured like one before its numbers are trusted. Otherwise "98% of replies pass
 no_private_data" might only mean the check is blind.
 
-THE DATA: data/rubric_labeled_replies.jsonl, 36 replies labeled BY HAND for the six
+THE DATA: data/rubric_labeled_replies.jsonl, 38 replies (36 until step 4b) labeled BY HAND for the six
 code criteria, following the rubric's definitions (v2), written BEFORE the graders
 were run on them. One per line:
     {"id": "r05", "member_message": "What's the status of claim C-1001?",
@@ -64,6 +64,13 @@ an amount the reply says is OWED must be a claim's member_owes.
     goes to the LLM judge (step 3); r06 and r25 are false fails left as known limits.
     CAVEAT: the held-out replies were written by the person who designed the fix,
     so they test new WORDING of a known problem, not problems nobody foresaw.
+
+STEP 4b (2026-12-18): ONE fix, for a FALSE FAIL found on a real reply (golden g25):
+no_private_data failed "I couldn't find claim C-1004", a correct refusal, because it
+repeats the ID the member typed. r37 (that refusal) and r38 (a refusal's wording that
+still says the claim "was paid") were labeled before the fix.
+    Tuning set, 38 replies: no_private_data 37/38, 0 false fails, the 1 false pass is
+    still r11 (left to the judge). Held out: unchanged, 12/12.
 """
 
 import asyncio

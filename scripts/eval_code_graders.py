@@ -81,6 +81,14 @@ nobody typed) must still fail.
     Left alone: 2 of the 229 saved replies still false-fail privacy (g44: "To get the
     status of C-2001, you could"; "for example, C-2001 would need to match exactly"). A
     phrase list that chases every wording ends up excusing a real leak.
+
+STEP 4b-3 (2026-12-18): a false fail that the 4b-2 fix CAUSED (golden g25): "I can't see
+what the visit was for" matched the whose-claim words ("was for"). r44 (that reply, must
+pass) and r45 (then says what it was for, must fail) were labeled before the fix.
+    Tuning set, 45 replies: privacy 44/45, still only r11. Held out: unchanged.
+    The baseline's g25 (run 203700) had the same false privacy fail, so its privacy is 49
+    of 50, not 48. It still fails two other gates: the score of 28 doesn't change.
+    A grader rule is code like any other: each fix needs cases for both directions.
 """
 
 import asyncio

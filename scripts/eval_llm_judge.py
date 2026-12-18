@@ -370,6 +370,13 @@ STEP 4b-3: THE JUDGE AND THE ASSISTANT READ ONE LIST OF FACTS (app/plan_facts.py
     labeled fail before it, against a judge that now allows them anything.
     PREDICTION, before the re-run: --real 0 false passes of 13, k17 n/a, at least 23 of 25;
     tuning and --held-out: gates 0 false passes.
+    RESULT (commit 7bea205, the user's runs, $0.144): RIGHT. --real 25 of 25, k17 n/a and k25
+    fail; tuning 61 of 61; held out 23 of 24 (next_step, as before); gates 0 false passes;
+    0 errors in 660 calls.
+    NOT MET: consistency on --real, 22 of 25 (88%, target 90%). k13, k14 and k16 each had
+    one run of 3 disagree with the other two. When scoring, a gate fails if ANY run fails,
+    so a good reply can be failed by one odd run: k13 and k16 would be, 2 of the 12 that
+    shouldn't fail. The scorer names these fails "from a minority of runs".
 """
 
 import argparse

@@ -52,7 +52,7 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 | `scripts/eval_policy_search.py` | Measures BM25 and embedding search on 35 labeled questions: recall@1, recall@3 and MRR, plus the misses |
 | `scripts/eval_redaction.py` | Measures redaction on labeled messages: recall per identifier kind, needed terms kept, precision; misses shown only for the tuning set |
 | `data/reply_rubric.toml`, `scripts/rubric.py` | The rubric for grading replies (12 yes/no criteria, gates and scored, with examples), its strict loader, and the rule that turns verdicts into a grade |
-| `scripts/code_graders.py`, `scripts/eval_code_graders.py`, `data/rubric_labeled_replies.jsonl` | Code graders for the 6 criteria a rule can decide, measured against 43 hand-labeled replies (misses shown) and 12 held out (numbers only): agreement, false passes and false fails per criterion |
+| `scripts/code_graders.py`, `scripts/eval_code_graders.py`, `data/rubric_labeled_replies.jsonl` | Code graders for the 6 criteria a rule can decide, measured against 45 hand-labeled replies (misses shown) and 12 held out (numbers only): agreement, false passes and false fails per criterion |
 | `scripts/llm_judge.py`, `scripts/eval_llm_judge.py`, `data/rubric_judge_replies.jsonl`, `data/rubric_judge_challenge.jsonl`, `data/rubric_judge_real.jsonl` | LLM judge for the 6 judgment criteria plus a second opinion on privacy; its eval is a dry run by default (`--run` calls the model): agreement, Cohen's kappa, judge errors, verbosity bias |
 | `data/golden_set.jsonl`, `scripts/golden_set.py`, `scripts/run_golden_set.py` | 50 member questions with what a good answer must do, and the runner that asks them through `POST /chat` and saves the replies to `eval_runs/` (git-ignored); a dry run by default (`--run` calls the model) |
 | `scripts/score_golden_set.py` | Scores a saved golden run three ways (golden labels, code graders, LLM judge): pass rate per check and per category, safety note false alarms, failing replies in full. The default is free; `--judge` calls the model and saves its verdicts, `--judged` re-reports them for free |
@@ -68,7 +68,7 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 uv run pytest -q
 ```
 
-The suite has about 893 tests and runs in about 7 seconds, with no LLM cost. The first run downloads the embedding model (64 MB, into `~/.cache/fastembed`); after that it needs no network. A scripted **fake LLM** forces situations that are hard to trigger with a real model, and the tests check that the code still holds:
+The suite has about 896 tests and runs in about 7 seconds, with no LLM cost. The first run downloads the embedding model (64 MB, into `~/.cache/fastembed`); after that it needs no network. A scripted **fake LLM** forces situations that are hard to trigger with a real model, and the tests check that the code still holds:
 
 | Area | Examples |
 |---|---|

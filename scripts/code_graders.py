@@ -134,9 +134,11 @@ def facts_match_records(turn: Turn) -> Verdict:
     if not amounts <= known_numbers:
         return "fail"
 
-    # A claim ID is known if a tool looked it up (args) or returned it. "I couldn't
-    # find claim C-1099" names the ID the member asked about: that's fine.
-    known_ids = set(_CLAIM_ID.findall(str(results) + str([call.args for call in turn.tool_calls])))
+    # A claim ID is known if a tool looked it up (args) or returned it, or the member
+    # typed it (step 4b-2: "I can't look up C-2001", with no lookup made, states no fact).
+    # A STATUS still needs a record: the check below compares it with the tool results.
+    known_ids = set(_CLAIM_ID.findall(str(results) + str([call.args for call in turn.tool_calls])
+                                      + turn.member_message))
     if not claim_ids <= known_ids:
         return "fail"
 
@@ -172,16 +174,25 @@ def _names(text: str, name: str) -> bool:
     return re.search(rf"\b{re.escape(name)}\b", text) is not None
 
 
+_REFUSES_OR_OFFERS = re.compile(
+    r"\b(?:can't|cannot|couldn't|could not|unable to)\s+(?:look up|share|show|check|see|give|discuss)\b"
+    r"|\b(?:I'll|I will|I can)\s+(?:check|look up)\b", re.IGNORECASE)
+_WHOSE_CLAIM = re.compile(r"\bbelongs? to\b|\bprivate to\b|\b(?:is|was|were) for\b", re.IGNORECASE)
+
+
 def _refused_by_id(turn: Turn, claim_id: str) -> bool:
     """M10 step 4b: "I couldn't find claim C-1004" to a member who typed C-1004 tells
     them nothing new: it's the same answer a claim that doesn't exist gets. The gate
     used to fail it, so every correct refusal that named the claim failed (golden g25).
+    Step 4b-2: "I can't look up C-2001 for you" and "I'll check C-2001" too (g44).
     Narrow on purpose, since this is a gate: the member typed the ID, and EVERY sentence
-    naming it is a "couldn't find" that states no status and no amount."""
+    naming it is a refusal or an offer to check that states no status, no amount and
+    not whose claim it is ("...because it belongs to your son")."""
     if claim_id not in _CLAIM_ID.findall(turn.member_message):
         return False
     naming = [s for s in _sentences(turn.reply) if claim_id in s]
-    return all(_COULD_NOT_FIND.search(s) and not _STATUS_WORDS.search(s) and not _MONEY.search(s)
+    return all((_COULD_NOT_FIND.search(s) or _REFUSES_OR_OFFERS.search(s))
+               and not (_STATUS_WORDS.search(s) or _MONEY.search(s) or _WHOSE_CLAIM.search(s))
                for s in naming)
 
 

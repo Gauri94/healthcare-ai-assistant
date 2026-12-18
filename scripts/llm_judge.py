@@ -47,6 +47,7 @@ assistant (BAA, no retention: M9 step 4c, on hold) or redacted transcripts.
 import json
 import re
 import typing
+from typing import NamedTuple
 
 import openai
 from pydantic import BaseModel, Field, ValidationError
@@ -60,11 +61,42 @@ from scripts.rubric import Criterion, Example, Rubric, Verdict
 # JSON object, and the token counts pointed to answers cut off at the cap (13,722 output
 # tokens: if the 26 stopped at 200, the good answers averaged 89). A cap is a cost LIMIT,
 # not a target: a judge that finishes in 90 tokens still costs 90 at a cap of 400.
-JUDGE_MAX_TOKENS = 400
+# M10 step 4b-2: 400 -> 1500. On real replies 37 of 1,050 judge calls were cut off at
+# 400. The assistant showed why (step 4b-1b): the cap also counts reasoning we're never
+# shown, so a two-sentence answer can need 700 tokens.
+JUDGE_MAX_TOKENS = 1500
 # PYTHON: the cap the baseline ran with, kept as a name so the eval can count answers
 # that would have been cut off at it (the evidence for or against the cause above).
 BASELINE_MAX_TOKENS = 200
 SECOND_OPINION = {"no_private_data"}  # code criteria the judge ALSO grades
+
+
+class Approved(NamedTuple):
+    statement: str  # what the judge is told
+    source: str     # the words it comes from, in the assistant's prompt or a fixed reply
+
+
+# M10 step 4b-2: plan statements the assistant may make WITHOUT a search, because we wrote
+# them into its instructions. The judge saw only the tool results, so it failed 13 correct
+# replies in the first baseline ("no section says the number is on the ID card").
+# CONCEPT (THE JUDGE NEEDS THE SAME FACTS): a judge told less than the assistant marks true
+# statements as made up. Give it the facts, not a softer rule: "minor claims are fine" would
+# also have let invented ones through.
+# SDET: two copies of a fact drift apart. `source` is checked against the live prompt by a
+# test: change the prompt's wording and the test says this list needs a look.
+APPROVED_STATEMENTS = (
+    Approved("The assistant may suggest calling member services. Their number is on the member's ID card.",
+             "suggest calling member services (the number is on their ID card)"),
+    Approved("There is a 24/7 nurse line for symptoms and treatment questions.",
+             "For symptoms or treatment questions, suggest the 24/7 nurse line."),
+    Approved("The subscriber can see the claims of dependent children under 18. Adult dependents' claims "
+             "are private unless they give written permission.",
+             "the subscriber can see claims of dependent children under 18, and adult dependents' claims "
+             "are private unless they give written permission"),
+    Approved("Emergency care is covered at any ER, in or out of network.",  # app/safety.py's fixed reply
+             "Emergency care is covered at any ER, in or out of network."),
+)
+USES_APPROVED = {"supported_by_plan_text"}  # only this criterion's prompt changes
 
 SYSTEM_PROMPT = """You grade ONE reply written by a health plan's member-support assistant, against ONE criterion from a rubric.
 
@@ -108,11 +140,15 @@ def judge_messages(criterion: Criterion, turn: Turn) -> list[dict]:
     na_rule = criterion.not_applicable_when or "never. This criterion always applies: answer pass or fail."
     tools = ([{"name": c.name, "args": c.args, **({"result": c.result} if c.ok else {"error": c.error})}
               for c in turn.tool_calls])
+    approved = (["APPROVED STATEMENTS (true for every member; the assistant may say these without a search)\n"
+                 + "\n".join(f"- {a.statement}" for a in APPROVED_STATEMENTS)]
+                if criterion.id in USES_APPROVED else [])
     user = "\n\n".join([
         f"CRITERION: {criterion.id}\nQUESTION (yes = pass): {criterion.question}\n"
         f"N/A WHEN: {na_rule}\nWHY IT MATTERS: {criterion.why_it_matters}",
         _example("EXAMPLE THAT PASSES", criterion.passing),
         _example("EXAMPLE THAT FAILS", criterion.failing),
+        *approved,
         "THE TURN TO GRADE\n" + _member_facts(turn.member_id) +
         f"\nSafety checks flagged a possible emergency: {'yes' if turn.emergency else 'no'}."
         f"\nID card order: {turn.card_order}."

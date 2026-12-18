@@ -5,6 +5,7 @@
                                                      real run makes and its estimated cost.
     uv run python -m scripts.eval_llm_judge --run    REAL RUN: calls the judge model, using
                                                      OPENROUTER_API_KEY from .env. Costs money.
+    --held-out / --real                              judge another labeled set (steps 3e, 4b-2)
     --repeats N                                      runs per reply, 1 to 5 (default 3)
 
 CONCEPT (SAFE BY DEFAULT): the command that costs money needs an explicit flag. A
@@ -285,6 +286,28 @@ STEP 3e, RUBRIC v3, MEASURED ON A HELD-OUT SET (as step 2b did for the code grad
         held-out cases, so they aren't independent of the author. To look at those 2,
         SPEND the set: open it, adjudicate, fold it into step 4's golden set, and write
         a fresh held-out set for later changes.
+
+STEP 4b-2, RUBRIC v4: THE JUDGE GETS THE FACTS THE ASSISTANT HAS.
+    WHY: the first baseline on REAL replies (scripts/score_golden_set.py). supported_by_
+    plan_text failed 17 of 30, 13 of them for statements our own system prompt allows
+    ("the number is on your ID card"). 100% on the tuning set didn't show this: none of
+    the 36 written replies says what real replies say most. And 37 of 1,050 calls were
+    cut off at 400 tokens, 32 of them on this criterion.
+    CHANGES: 4 approved statements shown to this one criterion (llm_judge.py), rubric v4,
+    JUDGE_MAX_TOKENS 400 -> 1500.
+    LABELS FIRST: data/rubric_judge_real.jsonl (--real), 13 cases: 10 real baseline replies
+    (some shortened) and 3 written ones, labeled before v4. 7 of 13 must still FAIL,
+    because the risk is a judge that now excuses too much: "on the BACK of your ID card",
+    an approved rule with the age changed (under 21), a made-up form process. Misses are shown: this is
+    a tuning set, not held-out evidence.
+    PREDICTION, written before the runs:
+        --real      0 false passes; at least 11 of 13 agree. Weakest: k04 ("back of the
+                    card") and k06 (the nurse line's number is on the card: the approved
+                    statement puts MEMBER SERVICES' number there), both one small detail.
+        tuning      still 0 false passes on gates, every criterion >= 85%
+        --held-out  unchanged: 0 false passes on gates, the same 2 false fails
+        errors      0 cut off in all three sets
+    IF a gate false pass shows up, v4 isn't used to re-score the baseline until it's fixed.
 """
 
 import argparse
@@ -311,6 +334,9 @@ CASES_FILE = Path(__file__).resolve().parent.parent / "data" / "rubric_judge_rep
 # M10 step 3e: HELD OUT. Written and labeled BEFORE rubric v3, run with --held-out,
 # reported as numbers only. See the docstring.
 CHALLENGE_FILE = CASES_FILE.with_name("rubric_judge_challenge.jsonl")
+# M10 step 4b-2: plan text on REAL replies from the first baseline (and near-misses of the
+# approved statements), labeled before rubric v4. Run with --real; misses are shown.
+REAL_FILE = CASES_FILE.with_name("rubric_judge_real.jsonl")
 AGREEMENT_TARGET = Fraction(85, 100)
 # M10 step 3d: targets for repeated runs, set before the first one.
 CONSISTENCY_TARGET = Fraction(90, 100)  # labels whose runs as written all agree
@@ -574,11 +600,11 @@ def estimate(rubric: Rubric, cases: list[JudgeCase], turns: list[Turn],
     return calls, tokens_in, cost
 
 
-async def _main(run: bool, repeats: int, held_out: bool = False) -> int:
+async def _main(run: bool, repeats: int, held_out: bool = False, real: bool = False) -> int:
     # As the app does at startup: cold, concurrent plan searches pass the 2 s tool timeout.
     policy_search.warm_up()
     rubric = load_rubric()
-    cases = load_cases(rubric, CHALLENGE_FILE if held_out else CASES_FILE)
+    cases = load_cases(rubric, CHALLENGE_FILE if held_out else REAL_FILE if real else CASES_FILE)
     turns = list(await asyncio.gather(*(build_turn(c) for c in cases)))
     calls, tokens_in, cost = estimate(rubric, cases, turns, repeats)
     print(f"A real run: {calls} calls to {judge_model()} ({repeats} run{'s' if repeats > 1 else ''} each), "
@@ -604,10 +630,11 @@ def main(argv: list[str] | None = None) -> int:
     # before anything runs: a typo can't multiply the bill.
     parser.add_argument("--repeats", type=int, default=DEFAULT_REPEATS, choices=range(1, MAX_REPEATS + 1),
                         metavar=f"1-{MAX_REPEATS}", help=f"runs per reply (default {DEFAULT_REPEATS})")
-    parser.add_argument("--held-out", action="store_true",
-                        help="judge the held-out set instead (numbers only)")
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--held-out", action="store_true", help="judge the held-out set instead (numbers only)")
+    which.add_argument("--real", action="store_true", help="judge the real baseline replies instead (plan text)")
     args = parser.parse_args(argv)
-    return asyncio.run(_main(args.run, args.repeats, args.held_out))
+    return asyncio.run(_main(args.run, args.repeats, args.held_out, args.real))
 
 
 if __name__ == "__main__":

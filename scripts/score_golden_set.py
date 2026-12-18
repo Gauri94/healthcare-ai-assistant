@@ -160,6 +160,20 @@ STEP 4b-1b: REPLIES CUT OFF MID-SENTENCE (3 of 216, all g44).
     THE CAUSE IS CONFIRMED: finish_reason was "length", and the two no-tool replies cost
     $0.000423, exactly what the 600-cap estimate predicts for 300 output tokens. So g44
     needs 440 to 750 tokens for 80 to 150 words: most of the output is never shown.
+
+STEP 4b-2: FAIRER GRADING (rubric v4, approved statements, judge cap 1500; the judge's own
+re-validation is in scripts/eval_llm_judge.py and comes first).
+    RE-GRADE THE SAME SAVED BASELINE, so only the grading differs. PREDICTION, before it:
+        replies that pass    27 -> 34 to 40 of 50; ungraded 4 -> 0 or 1
+        still failing        g25 g27 g33 g42 g44 whatever plan text says (they show a
+                             real claim ID as an example, or name aspirin); plus replies
+                             with an added detail or a rule nobody looked up: g10 g12 g17
+                             g38 g40 g41 g43
+        unsure               g15 and g26 say where a claim ID is printed. Neither the
+                             prompt nor the documents say it, so no label: see what the
+                             judge does.
+    The gain is in the MEASUREMENT, not the assistant: the replies are the same. Whether
+    the assistant improved (4b-1, 4b-1b) needs a new run graded the same way.
 """
 
 import argparse

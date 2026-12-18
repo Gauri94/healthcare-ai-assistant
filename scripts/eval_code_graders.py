@@ -71,6 +71,16 @@ repeats the ID the member typed. r37 (that refusal) and r38 (a refusal's wording
 still says the claim "was paid") were labeled before the fix.
     Tuning set, 38 replies: no_private_data 37/38, 0 false fails, the 1 false pass is
     still r11 (left to the judge). Held out: unchanged, 12/12.
+
+STEP 4b-2 (2026-12-18): the same false fail in other words (golden g44): "I can't look up
+claim C-2001 for you" failed BOTH claim ID graders. 5 replies labeled before the fix: r39
+and r40 must pass; r41 (says whose claim it is), r42 (gives the outcome) and r43 (an ID
+nobody typed) must still fail.
+    Tuning set, 43 replies: facts 27/28, privacy 42/43, no new false pass (still only
+    r11). Held out: unchanged, 11/11 and 12/12.
+    Left alone: 2 of the 229 saved replies still false-fail privacy (g44: "To get the
+    status of C-2001, you could"; "for example, C-2001 would need to match exactly"). A
+    phrase list that chases every wording ends up excusing a real leak.
 """
 
 import asyncio

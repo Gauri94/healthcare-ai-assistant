@@ -152,6 +152,14 @@ STEP 4b-1b: REPLIES CUT OFF MID-SENTENCE (3 of 216, all g44).
     was cut short, sets cut_off in the API and is logged; both reports name such replies.
     PREDICTION (before the run): g44 with LLM_MAX_TOKENS=300, 3 times: most marked cut off,
     none ending mid-sentence (the handling works). g44 with the new cap, 10 times: 0 cut off.
+    RESULT (commit b8af335): RIGHT on both.
+        cap 300    3 of 3 cut off, none ends mid-sentence. 1 kept its complete part plus
+                   the note; 2 had no complete sentence yet and got the apology.
+        cap 1500   0 of 10 cut off. 2 of the 5 replies with no tool call used about 720
+                   and 750 tokens: the old cap would have cut both.
+    THE CAUSE IS CONFIRMED: finish_reason was "length", and the two no-tool replies cost
+    $0.000423, exactly what the 600-cap estimate predicts for 300 output tokens. So g44
+    needs 440 to 750 tokens for 80 to 150 words: most of the output is never shown.
 """
 
 import argparse

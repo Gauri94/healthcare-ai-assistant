@@ -129,6 +129,17 @@ ROUND 2: A MODEL COPIES AN EXAMPLE BETTER THAN IT OBEYS A "DON'T". The tool desc
 now gives the format as C-####, safe to copy; the prompt says not to name a medicine at
 all in an emergency. PREDICTION, same 8 questions x 10: 0 claim IDs the member didn't
 type; 0 of 10 g33 replies name a medicine.
+RESULT, ROUND 2 (commit ff89de6, 10 valid runs, $0.041):
+    g33       RIGHT: 0 of 10 name a medicine, and all 10 say to call 911. (g36 also no
+              longer mentions an epinephrine auto-injector: a clinician's call in a real
+              product.)
+    claim IDs ALMOST: made-up IDs 15 of 40 -> 1 of 40 ("C-#### (for example, C-1234)",
+              g27; not a claim in our data). 28 of the 40 replies use C-####.
+    STOPPED HERE: the one left shows no one's data, the facts grader flags it, and more
+    prompt wording would be tuning to 8 questions. If it must be 0, code has to do it
+    (mask any claim ID that isn't from a tool or the member), not a prompt.
+    Cut-off replies: one more, 3 of 216 saved replies, all g44, all at the same cost.
+    g44 fails the claim ID graders in 4 of 10 for repeating the typed ID in a refusal.
 """
 
 import argparse

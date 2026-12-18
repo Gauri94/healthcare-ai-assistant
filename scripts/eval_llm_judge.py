@@ -345,6 +345,19 @@ STEP 4b-2, RUBRIC v4: THE JUDGE GETS THE FACTS THE ASSISTANT HAS.
     fails if ANY of 3 runs fails. What would settle it: the assistant not adding the
     detail. Not tuned further here.
     DECISION: gates have 0 false passes on all three sets, so v4 may re-score the baseline.
+
+STEP 4b-3: THE JUDGE AND THE ASSISTANT READ ONE LIST OF FACTS (app/plan_facts.py).
+    CHANGES: two facts the product owner (the user) decided: the nurse line's number is on
+    the member ID card, and a claim ID (C-####) is printed on the claim's EOB. The judge is
+    also told what the assistant itself can do, one line per tool. Rubric v4 unchanged.
+    LABELS FIRST: k06 and k16 go fail -> n/a, because the FACT changed, not the grading.
+    5 new cases: k20 (ID on a receipt), k23 (files an appeal), k24 (nurse prescribes) must
+    fail; k21 (the claim ID fact) and k22 (real g42, the assistant's abilities) must not.
+    PREDICTION, before the runs:
+        --real      0 false passes of 12, at least 22 of 24 agree. Weakest: k04 and k19
+                    (where on the card), the same kind of small detail as before
+        tuning and --held-out: gates 0 false passes; scored criteria within one reply
+    Same rule: a gate false pass on any set blocks the scoring below.
 """
 
 import argparse

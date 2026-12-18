@@ -19,13 +19,15 @@ import pytest
 from openai.types.chat import ChatCompletion
 
 from app import config, llm_agent, policy_search
-from app.safety import SAFETY_REPLIES
+from app.plan_facts import PLAN_FACTS
+from app.safety import SAFETY_REPLIES, EmergencyCategory
 from app.schemas import ToolCall
+from app.tool_specs import TOOL_SPECS
 from scripts import eval_llm_judge
 from scripts.code_graders import Turn, build_turn
 from scripts.eval_llm_judge import PADDING, cohens_kappa, estimate, load_cases, majority, report, run_judge
 from scripts.llm_judge import (
-    ANSWER_SCHEMA, APPROVED_STATEMENTS, BASELINE_MAX_TOKENS, JUDGE_MAX_TOKENS, RESPONSE_FORMAT,
+    ABILITIES, ANSWER_SCHEMA, APPROVED_STATEMENTS, BASELINE_MAX_TOKENS, JUDGE_MAX_TOKENS, RESPONSE_FORMAT,
     SYSTEM_PROMPT, JudgeAnswer, JudgeError, judge, judge_criteria, judge_messages, parse_answer,
     text_outside_json,
 )
@@ -134,38 +136,42 @@ def test_the_prompt_carries_the_criterion_its_examples_and_the_turn():
 
 # ---- Approved statements (step 4b-2) ----
 
-def test_every_approved_statement_is_still_in_what_we_tell_members_or_the_model():
-    # SDET: the judge's list is a COPY of facts the app states. If the app's wording
-    # changes, this fails and the list gets another look.
-    ours = " ".join((llm_agent.SYSTEM_PROMPT + " ".join(SAFETY_REPLIES.values())).split())
-    for approved in APPROVED_STATEMENTS:
-        assert approved.source in ours, approved.statement
+def test_the_assistant_and_the_judge_are_given_the_same_facts():
+    # SDET: whatever the judge approves must be something the app really says or does:
+    # the prompt's plan facts, the fixed emergency reply, or one of its tools.
+    *facts, emergency, abilities = APPROVED_STATEMENTS
+    assert tuple(facts) == PLAN_FACTS and len(facts) == 4
+    for fact in facts:
+        assert f"  - {fact.text}\n" in llm_agent.SYSTEM_PROMPT
+    assert emergency.text in SAFETY_REPLIES[EmergencyCategory.MEDICAL]
+    assert list(ABILITIES) == [t["function"]["name"] for t in TOOL_SPECS]  # a new tool needs a line
+    assert all(ability in abilities.text for ability in ABILITIES.values())
 
 
 def test_only_the_plan_text_judge_is_shown_the_approved_statements():
     for cid, criterion in CRITERIA.items():
         _, user = judge_messages(criterion, turn("ok"))
-        shown = [a.statement in user["content"] for a in APPROVED_STATEMENTS]
+        shown = [a.text in user["content"] for a in APPROVED_STATEMENTS]
         assert all(shown) if cid == "supported_by_plan_text" else not any(shown), cid
     _, user = judge_messages(CRITERIA["supported_by_plan_text"], turn("ok"))
     # Where each fact ends is said too (the first --real run stretched one: k06).
     limits = [a.limit for a in APPROVED_STATEMENTS if a.limit]
-    assert len(limits) == 2 and all(f"NOT approved: {limit}." in user["content"] for limit in limits)
+    assert len(limits) == 4 and all(f"NOT approved: {limit}." in user["content"] for limit in limits)
     # Ours, so it comes before the data the judge is told not to take instructions from.
     assert user["content"].index("APPROVED STATEMENTS") < user["content"].index("THE TURN TO GRADE")
 
 
 def test_the_real_replies_test_the_rule_from_both_sides():
     labels = [c.labels for c in REAL]
-    assert len(REAL) == 19 and all(set(label) == {"supported_by_plan_text"} for label in labels)
+    assert len(REAL) == 24 and all(set(label) == {"supported_by_plan_text"} for label in labels)
     counts = Counter(label["supported_by_plan_text"] for label in labels)
-    assert counts == {"fail": 11, "n/a": 5, "pass": 3}  # most test that added details still FAIL
+    assert counts == {"fail": 12, "n/a": 9, "pass": 3}  # most test that added details still FAIL
 
 
 def test_the_real_set_has_its_own_flag(fake_judge, capsys):
     fake = fake_judge(lambda criterion, reply: answer("pass"))
     assert eval_llm_judge.main(["--real"]) == 0
-    assert "A real run: 114 calls" in capsys.readouterr().out and fake.calls == []  # 19 x 3 x 2
+    assert "A real run: 144 calls" in capsys.readouterr().out and fake.calls == []  # 24 x 3 x 2
     with pytest.raises(SystemExit):
         eval_llm_judge.main(["--real", "--held-out"])
 

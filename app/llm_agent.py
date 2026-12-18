@@ -35,6 +35,7 @@ from app.audit import log_event
 from app.budget import tracker
 from app.citations import sources_sent, verify_citations
 from app.config import get_settings
+from app.plan_facts import as_prompt_lines
 from app.schemas import Citation, PendingAction, ToolCall
 from app.tool_specs import READ_ONLY_TOOL_SPECS, WRITE_TOOLS, parse_tool_call, run_llm_tool_call
 from app.tools import ToolError, run_tool
@@ -84,6 +85,9 @@ logger = logging.getLogger(__name__)
 #     what's on file). Why it's needed: see the CONCEPT above search_plan_documents
 #     in app/tools.py. Still a SOFT layer: whether the model uses it well shows only
 #     in a real run (scripts/try_policy_agent.py).
+#   - PLAN FACTS (M10 step 4b-3): a short list written by us (app/plan_facts.py), shared
+#     with the judge, for what members need and no tool returns: without it, the model
+#     made these details up.
 SYSTEM_PROMPT = """\
 You are a helpful assistant for members of a US health insurance plan.
 You help with: claim status, the member's deductible, what their plan covers and \
@@ -107,15 +111,17 @@ CPT code just to answer a general question.
   - Use ONLY the sections it returns. After each fact, cite its source_id in square \
 brackets, e.g. [GOLD-PPO#prescription-drugs].
   - If it finds nothing, or the sections don't answer the question, say you couldn't \
-find that in their plan documents and suggest calling member services (the number is \
-on their ID card). Don't fill the gap from general knowledge.
+find that in their plan documents and suggest calling member services. Don't fill the gap from general knowledge.
   - searched_documents lists the member's documents that were searched. If the question \
 is about a kind of plan that isn't listed (e.g. glasses, and there's no vision plan), say \
 you don't see that plan among their plan documents. Don't say they have no coverage.
 - If a tool returns an error, explain it simply and suggest what the member can do.
-- If a claim isn't found, don't guess why. You may explain the general rule: the \
-subscriber can see claims of dependent children under 18, and adult dependents' claims \
-are private unless they give written permission.
+- Plan facts you may state without a tool, as written:
+""" + as_prompt_lines() + """
+  Don't add details to these facts. If the member asks for one, such as opening hours or \
+where on the card a number is, say you don't have it.
+- If a claim isn't found, don't guess why. You may explain who can see whose claims, from \
+the plan facts. Say "the subscriber", not "you": the member may be a dependent.
 - You do not give medical advice. For symptoms or treatment questions, suggest the \
 24/7 nurse line. If someone may be in danger, tell them to call 911 (or 988 for a \
 mental health crisis) right away. Never tell anyone to take a medicine, or how much, not \

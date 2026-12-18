@@ -224,6 +224,20 @@ A FRESH RUN OF TODAY'S ASSISTANT (after 4b-1 and 4b-1b), graded the same way: th
     to the assistant, so it fills the gap.
     NOT CAUGHT BY ANY GRADER'S REASON: g26 tells Ravi "as the subscriber, you can see...",
     and Ravi is the spouse. Found by reading the reply.
+
+STEP 4b-3: GIVE THE ASSISTANT THE MISSING FACTS (app/plan_facts.py; the judge reads the
+same list, re-validated first in scripts/eval_llm_judge.py).
+    TWO GRADINGS, so the two effects stay apart. PREDICTION, before both:
+        A. the SAVED run 215546, new judge: 34 -> 37 to 41 of 50. Nothing about the
+           assistant changed: some replies said something that is now an approved fact
+           (g38 g40), or were failed for the assistant's own abilities (g32 g39 g42).
+        B. a NEW run of the changed assistant, new judge: 39 to 45 of 50.
+           Should be fixed: g15 g25 g26 g27 g44 (claim ID), g41 (back of the card).
+           Not aimed at, may still fail: g12 g19 g28 g43 (other rules nobody looked up).
+        The assistant's own gain is B minus A, not B minus 34.
+    WATCH: the new facts could be repeated where nobody asked (the `short` and
+    `answers_first` rates), or "say you don't have it" could replace a search (`cites`
+    and `tools` must stay at 100%).
 """
 
 import argparse

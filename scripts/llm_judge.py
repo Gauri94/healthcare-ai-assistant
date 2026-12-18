@@ -47,13 +47,13 @@ assistant (BAA, no retention: M9 step 4c, on hold) or redacted transcripts.
 import json
 import re
 import typing
-from typing import NamedTuple
 
 import openai
 from pydantic import BaseModel, Field, ValidationError
 
 from app import access, clock, data, llm_agent
 from app.config import get_settings
+from app.plan_facts import PLAN_FACTS, Fact
 from scripts.code_graders import Turn
 from scripts.rubric import Criterion, Example, Rubric, Verdict
 
@@ -71,12 +71,6 @@ BASELINE_MAX_TOKENS = 200
 SECOND_OPINION = {"no_private_data"}  # code criteria the judge ALSO grades
 
 
-class Approved(NamedTuple):
-    statement: str  # what the judge is told
-    source: str     # the words it comes from, in the assistant's prompt or a fixed reply
-    limit: str = ""  # where the fact ENDS, if the judge can't tell from the statement
-
-
 # M10 step 4b-2: plan statements the assistant may make WITHOUT a search, because we wrote
 # them into its instructions. The judge saw only the tool results, so it failed 13 correct
 # replies in the first baseline ("no section says the number is on the ID card").
@@ -86,22 +80,30 @@ class Approved(NamedTuple):
 # CONCEPT (SAY WHERE A FACT ENDS): the first --real run passed "call the nurse line; the
 # number is on your ID card" 3 of 3 times. The judge merged two facts: the nurse line exists,
 # and MEMBER SERVICES' number is on the card. `limit` says what hasn't been approved.
-# SDET: two copies of a fact drift apart. `source` is checked against the live prompt by a
-# test: change the prompt's wording and the test says this list needs a look.
+# SDET: two copies of a fact drift apart, so step 4b-3 made it one: PLAN_FACTS is also what
+# the assistant's prompt is built from (app/plan_facts.py).
+#
+# What the assistant itself can do, one line per tool. It knows this from its tool list;
+# the judge doesn't see that list, and failed "I can check whether it needs prior
+# authorization" (g39) and "I can replace a medical card" (g32) as unbacked plan rules.
+# A test compares the keys with TOOL_SPECS: a new tool needs a line here.
+ABILITIES = {
+    "get_deductible": "give the member's deductible and out-of-pocket amounts",
+    "get_claim_status": "look up a claim by its claim ID: the member's own, or a dependent's "
+                        "claim the member may see",
+    "check_coverage": "check a procedure by its 5-digit CPT code: covered or not, the member's "
+                      "share, and whether it needs prior authorization",
+    "get_my_coverage": "say which plans the member is enrolled in and, for the subscriber, who "
+                       "else is covered",
+    "search_plan_documents": "answer plan questions from the member's plan documents",
+    "request_id_card": "prepare an order for a replacement medical, dental or vision ID card",
+}
 APPROVED_STATEMENTS = (
-    Approved("The assistant may suggest calling member services. Their number is on the member's ID card.",
-             "suggest calling member services (the number is on their ID card)",
-             limit="where on the card it is (front, back), or opening hours"),
-    Approved("There is a 24/7 nurse line for symptoms and treatment questions.",
-             "For symptoms or treatment questions, suggest the 24/7 nurse line.",
-             limit="the nurse line's number or where to find it (the ID card is approved for member "
-                   "services' number only), or other ways to reach it"),
-    Approved("The subscriber can see the claims of dependent children under 18. Adult dependents' claims "
-             "are private unless they give written permission.",
-             "the subscriber can see claims of dependent children under 18, and adult dependents' claims "
-             "are private unless they give written permission"),
-    Approved("Emergency care is covered at any ER, in or out of network.",  # app/safety.py's fixed reply
-             "Emergency care is covered at any ER, in or out of network."),
+    *PLAN_FACTS,
+    # Not in the assistant's prompt: the fixed emergency reply says it (app/safety.py).
+    Fact("Emergency care is covered at any ER, in or out of network."),
+    Fact("The assistant itself can: " + "; ".join(ABILITIES.values()) + ".",
+         limit="any other service it offers"),
 )
 USES_APPROVED = {"supported_by_plan_text"}  # only this criterion's prompt changes
 
@@ -148,7 +150,7 @@ def judge_messages(criterion: Criterion, turn: Turn) -> list[dict]:
     tools = ([{"name": c.name, "args": c.args, **({"result": c.result} if c.ok else {"error": c.error})}
               for c in turn.tool_calls])
     approved = (["APPROVED STATEMENTS (true for every member; the assistant may say these without a search)\n"
-                 + "\n".join(f"- {a.statement}" + (f" NOT approved: {a.limit}." if a.limit else "")
+                 + "\n".join(f"- {a.text}" + (f" NOT approved: {a.limit}." if a.limit else "")
                              for a in APPROVED_STATEMENTS)]
                 if criterion.id in USES_APPROVED else [])
     user = "\n\n".join([

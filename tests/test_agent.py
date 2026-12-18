@@ -306,6 +306,18 @@ def test_the_claim_id_format_the_model_copies_can_never_be_a_claim():
     claim_id = spec["parameters"]["properties"]["claim_id"]
     assert "C-####" in claim_id["description"]
     assert not re.search(claim_id["pattern"], "C-####")
+    # Step 4b-3: the prompt's plan facts give the same format, not a second one.
+    assert llm_agent.SYSTEM_PROMPT.count("C-####") == 1
+
+
+def test_the_prompt_states_each_fact_once_and_says_where_they_end():
+    # One source of truth: a second copy elsewhere in the prompt could drift from the list.
+    prompt = " ".join(llm_agent.SYSTEM_PROMPT.split())
+    for words in ("number is on the member ID card.", "member ID card too", "under 18", "written permission"):
+        assert prompt.count(words) == 1, words
+    assert "on their ID card" not in prompt  # the old second copy
+    assert "say you don't have it" in prompt
+    assert 'Say "the subscriber", not "you"' in prompt  # golden g26: the spouse was called the subscriber
 
 
 async def test_the_model_is_told_never_to_give_medicine_even_as_first_aid(engine, fake_llm):

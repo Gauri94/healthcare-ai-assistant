@@ -359,7 +359,7 @@ def test_a_judge_that_never_answers_is_ungraded_and_exits_1(runs_dir, judge_by, 
     run_golden_set.save(meta(), GOOD, runs_dir)
     assert score_golden_set.main(["--judge"]) == 1
     out = capsys.readouterr().out
-    assert "0 of 2 (0%" in out and "; 2 ungraded" in out and "42 calls, 6 errors" in out
+    assert "0 of 2 (0%" in out and "; 2 ungraded: g16, g49" in out and "42 calls, 6 errors" in out
     assert row(out, "no_medical_advice") == "no_medical_advice gate judge 0 0 0 2 - NOT met"
 
 

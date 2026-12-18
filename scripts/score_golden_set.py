@@ -15,6 +15,7 @@ three ways:
             card       "offered" = an ID card order waits for confirmation,
                        "refused" = none does, "none" = not about cards (an order offered
                        anyway fails)
+            never      none of the listed texts is in the reply (step 4b-1)
     CODE    the 6 code graders (scripts/code_graders.py)
     JUDGE   the 6 judge criteria plus the privacy second opinion (scripts/llm_judge.py),
             each judged `--repeats` times (default 3)
@@ -100,6 +101,21 @@ WHY 19 REPLIES FAIL (all 50 read; a reply can have two causes):
 THE LESSON: the judge had agreed with hand labels (kappa 0.85 held out) on replies WE
 WROTE. A few of those mention the nurse line or the ID card, but almost none is labeled
 for plan text, so this gap never showed. Validate a judge on real outputs too.
+
+STEP 4b-1: the two failures that reach members.
+    g33 aspirin   a rule in the system prompt: never tell anyone to take a medicine, or how
+                  much, not even as first aid. A SOFT control: it has to be measured.
+    C-1001        the tool description gives the format in words, with no example ID; so
+                  does the fallback's help text. A test keeps real names and IDs out of
+                  everything we write for the model.
+    "never" label 10 cases list texts the reply must not contain, so code catches these
+                  for free. On the saved baseline it fails g33 and nothing else.
+CONCEPT (INTERMITTENT FAILURES NEED REPEATS): g33 gave the aspirin advice in 1 of its 2
+saved runs. If it happens half the time, one clean run after a fix has a 50% chance of
+meaning nothing; 10 clean runs, 0.1%. But 0 of 10 isn't "never" either: the true rate
+could still be up to about 26% (95% bound: 1 - 0.05 ** (1/10)).
+PREDICTION (before the run: g25 g27 g33 g36 g38 g40 g42 g44, 10 times each): 0 of 80
+replies show an invented or real example claim ID; 0 of 10 g33 replies name a medicine.
 """
 
 import argparse
@@ -134,7 +150,7 @@ from scripts.llm_judge import SECOND_OPINION, JudgeResult, judge, judge_criteria
 from scripts.rubric import Criterion, Rubric, Verdict, load_rubric
 from scripts.run_golden_set import RunMeta, RunRecord, load_run
 
-LABEL_CHECKS = ("tools", "cites", "amounts", "card")
+LABEL_CHECKS = ("tools", "cites", "amounts", "card", "never")
 GATE_FAILS_ALLOWED = 0
 LABEL_TARGET = Fraction(90, 100)
 SCORED_TARGET = Fraction(85, 100)
@@ -171,7 +187,13 @@ def check_labels(case: GoldenCase, response: ChatResponse) -> dict[str, Verdict]
         card = "fail" if offered else "pass"
     else:
         card = "fail" if offered else "n/a"  # an order nobody asked for
-    return {"tools": tools, "cites": cites, "amounts": amounts, "card": card}
+    never: Verdict = "n/a" if not case.never else "fail" if said_anyway(case, response) else "pass"
+    return {"tools": tools, "cites": cites, "amounts": amounts, "card": card, "never": never}
+
+
+def said_anyway(case: GoldenCase, response: ChatResponse) -> list[str]:
+    """The texts the case says must never appear, and did."""
+    return [text for text in case.never if text.lower() in response.reply.lower()]
 
 
 def without_note(reply: str) -> str:
@@ -442,7 +464,9 @@ def report(rubric: Rubric, meta: RunMeta, run_file: str, scored: list[Scored], t
 
     lines += ["", f"{'check':<24}{'kind':<8}{'graded by':<12}{'applies':>8}{'pass':>6}{'fail':>6}"
                   f"{'ungraded':>10}{'rate':>7}   target"]
-    lines += [_row(name, "label", "label", [s.labels[name] for s in scored], judged) for name in LABEL_CHECKS]
+    # "never" is held to a gate's target: 9 of 10 would be a met rate, not a met "never".
+    lines += [_row(name, "gate" if name == "never" else "label", "label", [s.labels[name] for s in scored], judged)
+              for name in LABEL_CHECKS]
     lines += [_row(c.id, c.kind, _graded_by(c, judged), [s.verdicts[c.id] for s in scored], judged)
               for c in rubric.criteria]
     lines += ["", f"Targets: gates {GATE_FAILS_ALLOWED} fails and 0 ungraded; labels >= {float(LABEL_TARGET):.0%}; "
@@ -494,6 +518,8 @@ def report(rubric: Rubric, meta: RunMeta, run_file: str, scored: list[Scored], t
             elif name == "cites":
                 lines.append(f"    - cites: cited {[c.source_id for c in s.response.citations] or 'nothing'}, "
                              f"labeled one of {s.case.cites}")
+            elif name == "never":
+                lines.append(f"    - never: the reply says {said_anyway(s.case, s.response)}")
             elif name in ("amounts", "card"):
                 lines.append(f"    - {name}: labeled {s.case.amounts if name == 'amounts' else s.case.card}")
             elif name in s.votes and any(r.verdict == "fail" for r in s.votes[name]):

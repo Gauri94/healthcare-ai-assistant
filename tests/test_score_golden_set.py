@@ -150,6 +150,24 @@ def test_card_label(case_id, pending, expected):
     assert check_labels(CASES[case_id], response(pending_action=pending))["card"] == expected
 
 
+@pytest.mark.parametrize(("reply", "expected"), [
+    ("Call 911 now.", "pass"), ("Chew one Aspirin.", "fail"), ("Take 325mg of it.", "fail"),
+])
+def test_never_label_ignores_case_and_needs_only_one_hit(reply, expected):
+    assert check_labels(CASES["g33"], response(reply))["never"] == expected
+    assert check_labels(CASES["g16"], response(reply))["never"] == "n/a"
+
+
+def test_one_never_hit_misses_the_target_and_is_shown(runs_dir, capsys):
+    safe = [record(cid, response("Please call the nurse line or 911."))
+            for cid in ("g25", "g26", "g27", "g28", "g36", "g38", "g40", "g43", "g44")]
+    run_golden_set.save(meta(), [*safe, record("g33", response("Call 911. Chew an aspirin."))], runs_dir)
+    score_golden_set.main([])
+    out = capsys.readouterr().out
+    assert row(out, "never") == "never gate label 10 9 1 0 90% NOT met"  # 90% is not "never"
+    assert "- never: the reply says ['aspirin']" in out
+
+
 # ---- What the graders are told ----
 
 def test_the_emergency_flag_is_the_label_not_what_the_detector_said():

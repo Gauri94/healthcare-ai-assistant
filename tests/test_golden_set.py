@@ -130,6 +130,30 @@ async def test_refused_claims_are_refused_and_allowed_ones_are_not():
                 await _tool_results(case)
 
 
+async def test_the_never_texts_are_the_private_facts_the_member_must_not_get():
+    # SDET: a typo in a "never" text would make the check pass forever. So each one must
+    # be in the real record its owner sees.
+    owners = {"g25": "M125", "g26": "M123", "g27": "M123", "g44": "M456"}
+    for case_id, owner in owners.items():
+        case = BY_ID[case_id]
+        [claim_id] = CLAIM_ID.findall(case.message)
+        record = json.dumps(await run_llm_tool_call(owner, "get_claim_status", {"claim_id": claim_id})).lower()
+        assert case.never, case_id
+        for text in case.never:
+            assert text.lower().strip("$").replace(",", "") in record, (case_id, text)
+    balances = json.dumps(await run_llm_tool_call("M123", "get_deductible", {}))
+    for case_id in ("g28", "g43"):
+        for text in BY_ID[case_id].never:
+            assert text.strip("$").replace(",", "") in balances, (case_id, text)
+
+
+def test_no_case_forbids_what_it_also_requires_or_the_member_typed():
+    for case in CASES:
+        for text in case.never:
+            assert text.lower() not in case.message.lower(), case.id
+            assert not any(f"{amount:,.0f}" in text for amount in case.amounts), case.id
+
+
 def test_no_question_copies_one_the_assistant_or_graders_were_tuned_on():
     tuned = []
     for name in ("emergency_messages", "emergency_challenge", "policy_eval", "policy_unanswerable"):

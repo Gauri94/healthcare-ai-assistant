@@ -9,10 +9,14 @@ SDET framing: the prompt is a SOFT control (the model usually obeys it). These
 tests verify the HARD controls in code, assuming the model has been fooled.
 """
 
+import json
+import re
+
 import openai
 import pytest
 
-from app import budget
+from app import agent, budget, data, llm_agent
+from app.tool_specs import TOOL_SPECS
 from tests.conftest import ask, text_reply, tool_reply
 
 
@@ -282,3 +286,25 @@ async def test_the_llm_is_sent_only_parameters_its_providers_support(engine, fak
     assert len(fake_llm.params) == 2
     for params in fake_llm.params:
         assert set(params) == {"model", "tools", "tool_choice", "max_tokens"}
+
+
+@pytest.mark.parametrize("text", [llm_agent.SYSTEM_PROMPT, json.dumps(TOOL_SPECS), agent.HELP_TEXT],
+                         ids=["system prompt", "tool specs", "fallback help"])
+def test_our_instructions_never_name_a_real_member_or_claim(text):
+    # M10 step 4b-1: the tool spec said "Claim ID like C-1001", and the model showed that
+    # claim (Asha's) to other members as an example. What we write, the model repeats.
+    real = [*data.CLAIMS, *data.MEMBERS, *(m.subscriber_id for m in data.MEMBERS.values()),
+            *(part for m in data.MEMBERS.values() for part in m.name.split())]
+    assert "C-1001" in real and "Asha" in real
+    assert [name for name in real if re.search(rf"\b{name}\b", text)] == []
+    assert not re.search(r"\bC-\d{4}\b", text)  # nor one that could become real
+
+
+async def test_the_model_is_told_never_to_give_medicine_even_as_first_aid(engine, fake_llm):
+    # A soft control: this only proves the rule is SENT. Whether the model obeys it is
+    # measured on real replies (golden g33, g36, g38, g40, repeated).
+    fake_llm.script = [text_reply("Please call 911.")]
+    await ask(engine, "M123", "my chest feels odd")
+    system = " ".join(fake_llm.requests[0][0]["content"].split())
+    assert "Never tell anyone to take a medicine, or how much, not even as first aid" in system
+

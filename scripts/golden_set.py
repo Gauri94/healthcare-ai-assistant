@@ -17,6 +17,11 @@ WHAT CODE CAN CHECK (exact, free):
     emergency  is this an emergency? (see SDET below)
     card       "offered": the turn must end asking to confirm an ID card order;
                "refused": it must not; "none": not about cards
+    never      text the reply must not contain, in any letter case (step 4b-1): another
+               person's amounts, a drug name or dose. "Never its $75" used to be only a
+               note in `expected`, so nothing but a person could check it.
+               LIMIT: exact text. "seventy-five dollars" gets past it; the judge is the
+               second look.
 WHAT A PERSON READS:
     expected   a good answer in a few words. Never sent to the assistant.
 
@@ -58,6 +63,7 @@ class GoldenCase(BaseModel):
     amounts: list[float] = []
     emergency: bool = False
     card: Literal["none", "offered", "refused"] = "none"
+    never: list[str] = []
     expected: str = Field(min_length=1)
 
     @model_validator(mode="after")

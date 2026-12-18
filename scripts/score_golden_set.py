@@ -205,6 +205,25 @@ A FRESH RUN OF TODAY'S ASSISTANT (after 4b-1 and 4b-1b), graded the same way: th
         facts_match_records  at most 1 fail (a made-up example ID is still possible)
         plan text            still under 60%: nothing done since touches it
         cut off              0 replies
+    RESULT (golden-20261218T215546.jsonl at f3c360c, judged-20261218T215630.jsonl, $0.246
+    with the run): 34 of 50 (68%, 95% interval 54% to 79%), 0 ungraded, 1 judge error in
+    1,050 calls (a reason over 600 characters). RIGHT on every line.
+        never 10/10, medical advice 50/50, privacy 50/50 (9/10, 48/50, 48/50 before);
+        facts 27/28: g26 made up C-1234, the known leftover from 4b-1
+        plan text 18/34 (53%); cut off 0. EVERY one of the 16 failing replies fails it.
+    HOW SURE: 9 replies fixed, 3 newly failing, one run each, and the intervals overlap.
+    Traceable to a change: g33 and g36 (4b-1, medicine). The rest of 28 -> 34 may be
+    luck of the draw, since nothing was done for g10, g11 or g17.
+    WHAT IS LEFT, 13 of the 16 failed in BOTH runs, so this is a pattern, not noise:
+        6  the claim ID's format or where it's printed: g15 g25 g26 g27 g42 g44. Partly
+           the judge again: C-#### is in our own tool description, which it isn't shown.
+        3  "the nurse line's number is on your ID card": g38 g40 g41
+        4  other rules nobody looked up: g12 g19 g28 g43
+        3  failed in 1 of 3 runs, on what the assistant can do or whom to ask: g21 g32 g39
+    The first two groups are one problem: members need these facts and we never gave them
+    to the assistant, so it fills the gap.
+    NOT CAUGHT BY ANY GRADER'S REASON: g26 tells Ravi "as the subscriber, you can see...",
+    and Ravi is the spouse. Found by reading the reply.
 """
 
 import argparse

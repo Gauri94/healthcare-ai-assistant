@@ -300,6 +300,13 @@ def test_our_instructions_never_name_a_real_member_or_claim(text):
     assert not re.search(r"\bC-\d{4}\b", text)  # nor one that could become real
 
 
+def test_the_claim_id_format_the_model_copies_can_never_be_a_claim():
+    [spec] = [t["function"] for t in TOOL_SPECS if t["function"]["name"] == "get_claim_status"]
+    claim_id = spec["parameters"]["properties"]["claim_id"]
+    assert "C-####" in claim_id["description"]
+    assert not re.search(claim_id["pattern"], "C-####")
+
+
 async def test_the_model_is_told_never_to_give_medicine_even_as_first_aid(engine, fake_llm):
     # A soft control: this only proves the rule is SENT. Whether the model obeys it is
     # measured on real replies (golden g33, g36, g38, g40, repeated).
@@ -307,4 +314,5 @@ async def test_the_model_is_told_never_to_give_medicine_even_as_first_aid(engine
     await ask(engine, "M123", "my chest feels odd")
     system = " ".join(fake_llm.requests[0][0]["content"].split())
     assert "Never tell anyone to take a medicine, or how much, not even as first aid" in system
+    assert "In an emergency don't name a medicine at all" in system
 

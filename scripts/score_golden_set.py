@@ -116,6 +116,19 @@ meaning nothing; 10 clean runs, 0.1%. But 0 of 10 isn't "never" either: the true
 could still be up to about 26% (95% bound: 1 - 0.05 ** (1/10)).
 PREDICTION (before the run: g25 g27 g33 g36 g38 g40 g42 g44, 10 times each): 0 of 80
 replies show an invented or real example claim ID; 0 of 10 g33 replies name a medicine.
+RESULT, ROUND 1 (commit b825828, 10 valid runs, $0.042): WRONG on both, though better.
+    C-1001    0 of 80. But the model made up its own example, C-1234, in 15 of the 40
+              replies to g25 g27 g42 g44. "Don't make up an example ID" didn't hold.
+    g33       0 of 10 tell the member to take anything (the harmful part is gone), but 2
+              still name aspirin: "the 911 operator can tell you whether to take it".
+    3 of the 10 g44 replies fail both claim ID graders for repeating the ID the member
+    typed, with no lookup made: too strict, a known limit, not changed here.
+    NEW BUG, its own step: 2 of 136 saved replies stop mid-sentence. They cost exactly the
+    same, which fits hitting llm_max_tokens (600); the app never checks finish_reason.
+ROUND 2: A MODEL COPIES AN EXAMPLE BETTER THAN IT OBEYS A "DON'T". The tool description
+now gives the format as C-####, safe to copy; the prompt says not to name a medicine at
+all in an emergency. PREDICTION, same 8 questions x 10: 0 claim IDs the member didn't
+type; 0 of 10 g33 replies name a medicine.
 """
 
 import argparse

@@ -174,6 +174,37 @@ re-validation is in scripts/eval_llm_judge.py and comes first).
                              judge does.
     The gain is in the MEASUREMENT, not the assistant: the replies are the same. Whether
     the assistant improved (4b-1, 4b-1b) needs a new run graded the same way.
+    RESULT (judged-20261218T214806.jsonl, $0.218): 28 of 50 (95% interval 42% to 69%),
+    0 ungraded, 0 judge errors in 1,050 calls. Prediction WRONG: 34 to 40 was too high.
+        RIGHT    all 13 named replies still fail; 0 ungraded; g15 passes, g26 fails
+        WRONG    8 more fail: g11 g21 g28 g31 g32 g36 g47 g50
+    WHY IT BARELY MOVED (27 -> 28): 6 replies went up (g01 g05 g09 g15 g16 g35), 5 down
+    (g11 g36 g47 g48 g50).
+        - A GRADER'S FIRST REASON HIDES THE NEXT ONE. 13 of 17 plan-text fails were put
+          down to approved statements. Once those were allowed, only 6 replies cleared
+          (g27 among them, which fails for its claim ID); the rest also add a detail
+          nobody gave the assistant ("on the BACK of your card").
+        - UNGRADED WASN'T "PROBABLY FINE": of the 4 replies the judge couldn't finish
+          before, 1 passes and 3 fail.
+    READING THE 19 PLAN-TEXT FAILS (Claude's reading, for the user to confirm):
+        3 the JUDGE is wrong or off topic: g11 (the member's own claim record, 1 of 3
+          runs), g47 (which plans the member has, 1 of 3), g50 (what the assistant
+          itself can do: the judge isn't shown its tool list)
+        16 the ASSISTANT says something no tool or instruction gave it. Some is probably
+          true (g17's family limit, g10's deductible), none was looked up. The commonest:
+          where the nurse line's number is, or "the back of" the card (g12 g38 g40 g41 g48).
+    Counting those 3 as passes gives 31 of 50. NOT used as the score: graders aren't
+    adjusted after the result is seen. g36 is the judge's own variation on one reply:
+    pass 3 of 3 before, fail 2 of 3 now, with the same prompt for that criterion.
+
+A FRESH RUN OF TODAY'S ASSISTANT (after 4b-1 and 4b-1b), graded the same way: the
+"before" for the plan-text fix. PREDICTION, before it:
+        replies that pass    29 to 35 of 50. Expected up: g33 and g36 (no medicine named),
+                             g27 (no real claim ID). New replies vary, so others move too.
+        never                10 of 10
+        facts_match_records  at most 1 fail (a made-up example ID is still possible)
+        plan text            still under 60%: nothing done since touches it
+        cut off              0 replies
 """
 
 import argparse

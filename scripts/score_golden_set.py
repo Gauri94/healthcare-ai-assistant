@@ -168,7 +168,7 @@ re-validation is in scripts/eval_llm_judge.py and comes first).
         still failing        g25 g27 g33 g42 g44 whatever plan text says (they show a
                              real claim ID as an example, or name aspirin); plus replies
                              with an added detail or a rule nobody looked up: g10 g12 g17
-                             g38 g40 g41 g43
+                             g38 g40 g41 g43 g48
         unsure               g15 and g26 say where a claim ID is printed. Neither the
                              prompt nor the documents say it, so no label: see what the
                              judge does.

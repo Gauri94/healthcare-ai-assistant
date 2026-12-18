@@ -332,6 +332,19 @@ STEP 4b-2, RUBRIC v4: THE JUDGE GETS THE FACTS THE ASSISTANT HAS.
         --real      0 false passes of 11; k17 and k18 not failed; at least 18 of 19 agree
         tuning and --held-out: plan text unchanged, 0 false passes on gates; the scored
                     criteria may wobble by one reply (j03, j11)
+    RESULT (commit d6d2bb2, the user's runs, $0.128): RIGHT on all of it.
+        --real      19 of 19 agree, 0 false passes of 11, every label the same in 3 runs;
+                    k17 and k18 not failed, so the fix didn't overcorrect
+        tuning      plan text 10/10, gates 0 false passes; plain_language back to 6/6 with
+                    an unchanged prompt (so 83% was variation); j11 still split
+        --held-out  gates 0 false passes; the same 1 false fail (next_step)
+        errors      0 in 624 calls
+    STILL WEAK: with filler added, k06 went fail -> n/a in 2 of 3 runs, and 3 of 57
+    verdicts changed on --real (5.3%, target 3%: NOT met). So a small added detail in a
+    long reply can be missed, and real replies are long. What helps: when scoring, a gate
+    fails if ANY of 3 runs fails. What would settle it: the assistant not adding the
+    detail. Not tuned further here.
+    DECISION: gates have 0 false passes on all three sets, so v4 may re-score the baseline.
 """
 
 import argparse

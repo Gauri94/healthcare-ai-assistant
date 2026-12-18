@@ -235,6 +235,11 @@ same list, re-validated first in scripts/eval_llm_judge.py).
            Should be fixed: g15 g25 g26 g27 g44 (claim ID), g41 (back of the card).
            Not aimed at, may still fail: g12 g19 g28 g43 (other rules nobody looked up).
         The assistant's own gain is B minus A, not B minus 34.
+    A FIRST new run (golden-20261218T221134.jsonl, commit e46fe4a) was read but not graded,
+    because the member services fact then changed (eval_llm_judge.py) and the prompt with
+    it. Free checks: every label and code gate passes, and the invented details are gone:
+    "back of the card" 2 replies -> 0, "claim letter" or the like 3 -> 0, "as the
+    subscriber, you" 2 -> 0, C-1234 1 -> 0. B uses a run made after that fix.
     WATCH: the new facts could be repeated where nobody asked (the `short` and
     `answers_first` rates), or "say you don't have it" could replace a search (`cites`
     and `tools` must stay at 100%).

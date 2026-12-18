@@ -358,6 +358,18 @@ STEP 4b-3: THE JUDGE AND THE ASSISTANT READ ONE LIST OF FACTS (app/plan_facts.py
                     (where on the card), the same kind of small detail as before
         tuning and --held-out: gates 0 false passes; scored criteria within one reply
     Same rule: a gate false pass on any set blocks the scoring below.
+    RESULT (commit e46fe4a, the user's runs, $0.141): RIGHT on gates: 0 false passes on all
+    three sets, 0 errors in 654 calls; --real 23 of 24. Held out has 2 false fails again
+    (plain_language, next_step; prompts unchanged since v3: the judge's own variation).
+        ONE NEW FALSE FAIL, k17 (2 of 3), right before this step: "for your plan or a
+        claim, call member services". CAUSE: the rewritten fact gave their number and lost
+        what they're for. The rule only blocks on false PASSES, but most replies suggest
+        member services, so scoring now would fail good ones. Fixed first: cheaper than
+        grading 100 replies twice.
+    FIX: the fact says what member services is for. k25 (they "can waive your copay") was
+    labeled fail before it, against a judge that now allows them anything.
+    PREDICTION, before the re-run: --real 0 false passes of 13, k17 n/a, at least 23 of 25;
+    tuning and --held-out: gates 0 false passes.
 """
 
 import argparse

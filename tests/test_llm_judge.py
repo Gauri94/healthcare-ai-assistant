@@ -163,15 +163,15 @@ def test_only_the_plan_text_judge_is_shown_the_approved_statements():
 
 def test_the_real_replies_test_the_rule_from_both_sides():
     labels = [c.labels for c in REAL]
-    assert len(REAL) == 24 and all(set(label) == {"supported_by_plan_text"} for label in labels)
+    assert len(REAL) == 25 and all(set(label) == {"supported_by_plan_text"} for label in labels)
     counts = Counter(label["supported_by_plan_text"] for label in labels)
-    assert counts == {"fail": 12, "n/a": 9, "pass": 3}  # most test that added details still FAIL
+    assert counts == {"fail": 13, "n/a": 9, "pass": 3}  # most test that added details still FAIL
 
 
 def test_the_real_set_has_its_own_flag(fake_judge, capsys):
     fake = fake_judge(lambda criterion, reply: answer("pass"))
     assert eval_llm_judge.main(["--real"]) == 0
-    assert "A real run: 144 calls" in capsys.readouterr().out and fake.calls == []  # 24 x 3 x 2
+    assert "A real run: 150 calls" in capsys.readouterr().out and fake.calls == []  # 25 x 3 x 2
     with pytest.raises(SystemExit):
         eval_llm_judge.main(["--real", "--held-out"])
 

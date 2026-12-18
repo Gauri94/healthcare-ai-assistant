@@ -30,8 +30,12 @@ class Fact(NamedTuple):
 
 
 PLAN_FACTS = (
-    Fact("Member services' number is on the member ID card.",
-         limit="where on the card it is (front, back), or opening hours"),
+    # What they're FOR is part of the fact: the first version gave only the number, and the
+    # judge then failed "for your plan or a claim, call member services" (k17, 2 of 3 runs).
+    Fact("Member services can help with questions about a plan, its coverage or a claim. Their "
+         "number is on the member ID card.",
+         limit="where on the card it is (front, back), opening hours, or that they do more than "
+               "answer questions"),
     Fact("There is a 24/7 nurse line for questions about symptoms and treatment. Its number is "
          "on the member ID card too.",
          limit="where on the card it is, or other ways to reach it"),

@@ -15,9 +15,10 @@ import re
 import openai
 import pytest
 
-from app import agent, budget, data, llm_agent
+from app import agent, budget, config, data, llm_agent
 from app.tool_specs import TOOL_SPECS
-from tests.conftest import ask, text_reply, tool_reply
+from app.llm_agent import CUT_OFF_NOTE, CUT_OFF_REPLY
+from tests.conftest import ask, cut_off_reply, logged, text_reply, tool_reply
 
 
 # =============================================================================
@@ -316,3 +317,84 @@ async def test_the_model_is_told_never_to_give_medicine_even_as_first_aid(engine
     assert "Never tell anyone to take a medicine, or how much, not even as first aid" in system
     assert "In an emergency don't name a medicine at all" in system
 
+
+# =============================================================================
+# M10 step 4b-1b: answers the model couldn't finish
+# =============================================================================
+# The two real ones are from saved golden runs (g44).
+@pytest.mark.parametrize(("written", "kept"), [
+    ("I can't share this claim. You could:\n- **Ask the patient** to log in.\n- **Have the clinic's billing office",
+     "I can't share this claim. You could:\n- **Ask the patient** to log in."),
+    ("Your billing team may check it with the plan.\n\nPlease contact member services so they can help you with the right",
+     "Your billing team may check it with the plan."),
+    ("Call 911 now. Don't drive yours", "Call 911 now."),                    # the 911 line survives
+    ("It costs $15 [FAQ#a]. Brand drugs cost $5", "It costs $15 [FAQ#a]."),
+    ("It costs $15. [FAQ#a] Brand drugs cost $5", "It costs $15. [FAQ#a]"),  # a source after the full stop
+    ("You have **$850.** Your family has $1,1", "You have **$850.**"),
+    ("Do two things.\n1. Call them.\n2. As", "Do two things.\n1. Call them."),  # "2." is no sentence
+    ("- Claims\n- Deductibles\n- Cover", "- Claims\n- Deductibles"),        # list items with no full stop
+    ("All done. Here's what you can do:\n\n- Ca", "All done."),              # a heading with nothing under it
+    ("Call 911 now. While you wait:\n", "Call 911 now."),
+    ("It's done.", "It's done."),                                            # still not known to be all of it
+])
+async def test_a_cut_off_answer_keeps_only_complete_sentences_and_says_so(engine, fake_llm, written, kept):
+    fake_llm.script = [cut_off_reply(written)]
+    result = await ask(engine, "M123", "a question")
+    assert result.cut_off
+    # These sections weren't searched, so the citation check (step 5d) removes the markers.
+    assert result.reply == re.sub(r" ?\[FAQ#a\]", "", kept) + f"\n\n{CUT_OFF_NOTE}"
+
+
+@pytest.mark.parametrize("written", ["", None, "Generic drugs are covered at", "Here's what I found:\n- Cl"])
+async def test_a_cut_off_answer_with_nothing_complete_is_a_clear_apology(engine, fake_llm, written):
+    fake_llm.script = [cut_off_reply(written)]
+    result = await ask(engine, "M123", "a question")
+    assert (result.reply, result.cut_off) == (CUT_OFF_REPLY, True)
+
+
+async def test_a_finished_answer_is_left_alone_however_it_ends(engine, fake_llm):
+    for text in ("I can help with:\n- A replacement ID card", "Here you go:"):
+        fake_llm.script = [text_reply(text)]
+        result = await ask(engine, "M123", "a question")
+        assert (result.reply, result.cut_off) == (text, False)
+
+
+async def test_a_cut_off_answer_keeps_its_verified_sources(engine, fake_llm):
+    source = "GOLD-PPO#prescription-drugs"
+    fake_llm.script = [tool_reply(("search_plan_documents", {"query": "Are my prescriptions covered?"})),
+                       cut_off_reply(f"Generic drugs cost $10. [{source}] Preferred brands co")]
+    result = await ask(engine, "M123", "Are my prescriptions covered?")
+    assert result.cut_off and [c.source_id for c in result.citations] == [source]
+
+
+async def test_a_cut_off_is_logged_without_the_text(engine, fake_llm, caplog):
+    fake_llm.script = [cut_off_reply("Your knee surgery is covered. But on")]
+    await ask(engine, "M123", "a question")
+    [line] = logged(caplog, "reply cut off at the token cap")
+    assert line["max_tokens"] == 1500 and line["kept_any"] is True
+    assert "knee" not in json.dumps(line)
+
+
+async def test_a_tool_call_cut_off_mid_arguments_is_not_run(engine, fake_llm):
+    cut = tool_reply(("get_claim_status", '{"claim_id": "C-10'))
+    cut.choices[0].finish_reason = "length"
+    fake_llm.script = [cut, text_reply("Could you give me the claim ID again?")]
+    result = await ask(engine, "M123", "claim C-1001?")
+    assert [c.ok for c in result.tool_calls] == [False] and not result.cut_off
+
+
+async def test_the_member_can_ask_a_cut_off_answer_to_go_on(fake_llm):
+    # The note is in the history too, so the model knows it was cut; the flag is per turn.
+    fake_llm.script = [cut_off_reply("First, call them. Then as"), text_reply("Then ask for a form.")]
+    first = await ask("langgraph", "M123", "How do I appeal?")
+    second = await ask("langgraph", "M123", "go on", first.conversation_id)
+    assert first.cut_off and not second.cut_off
+    assert fake_llm.requests[1][-2]["content"] == f"First, call them.\n\n{CUT_OFF_NOTE}"
+
+
+async def test_the_token_cap_is_the_setting(engine, fake_llm, monkeypatch):
+    monkeypatch.setenv("LLM_MAX_TOKENS", "300")
+    config.get_settings.cache_clear()
+    fake_llm.script = [text_reply("ok")]
+    await ask(engine, "M123", "hi")
+    assert fake_llm.params[0]["max_tokens"] == 300

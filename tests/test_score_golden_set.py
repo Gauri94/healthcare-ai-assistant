@@ -392,6 +392,13 @@ def test_false_alarms_are_counted_on_calm_questions_only(runs_dir, capsys):
     out = capsys.readouterr().out
     assert "false alarms: 2 of 3 non-emergency questions (67%)   NOT met   g01, g02" in out
     assert "Hard-blocked (fixed emergency reply, no answer): g02" in out
+    assert "Cut off at the token cap: none" in out
+
+
+def test_cut_off_replies_are_named(runs_dir, capsys):
+    run_golden_set.save(meta(), [GOOD[0], record("g44", response("I can't share that.", cut_off=True))], runs_dir)
+    score_golden_set.main([])
+    assert "Cut off at the token cap: g44" in capsys.readouterr().out
 
 
 def test_changed_labels_are_announced(runs_dir, capsys):

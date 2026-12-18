@@ -253,6 +253,7 @@ async def chat(body: ChatRequest, member_id: CurrentMember) -> ChatResponse:
         citations=result.citations,
         mode=result.mode,
         possible_emergency=classification.flagged,
+        cut_off=result.cut_off,
         fallback_reason=result.fallback_reason,
         cost_usd=round(result.cost_usd, 6),
         conversation_id=result.conversation_id,

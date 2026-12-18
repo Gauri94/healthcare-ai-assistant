@@ -51,7 +51,9 @@ from app.audit import log_event
 from app.budget import tracker
 from app.citations import sources_sent, verify_citations
 from app.config import get_settings
-from app.llm_agent import SYSTEM_PROMPT, AgentResult, _fallback, chat_completion, execute_tool_calls
+from app.llm_agent import (
+    SYSTEM_PROMPT, AgentResult, _fallback, chat_completion, execute_tool_calls, final_reply,
+)
 from app.schemas import Citation, PendingAction, ToolCall
 from app.tool_specs import TOOL_SPECS, WRITE_TOOLS
 from app.tools import ToolError
@@ -87,6 +89,7 @@ class AgentState(TypedDict):
     reply: str                  # the final answer text for this turn
     citations: list[dict]       # M8 5d: verified sources for this turn's reply (as dicts, like turn_tool_calls)
     unverified_citations: list[str]  # M8 5d: IDs removed from this turn's reply
+    cut_off: bool               # M10 4b-1b: the model hit the token cap mid-answer
     # M12 step 6: {"action_id", "proposals", "summary"} while waiting for the member's
     # confirmation; None otherwise. Saved by the checkpointer, so it survives the pause.
     pending_action: dict | None
@@ -145,7 +148,7 @@ async def call_model(state: AgentState) -> dict:
         "turn_cost": state["turn_cost"] + cost,
     }
     if not msg.tool_calls:
-        reply = (msg.content or "").strip() or "Sorry, I couldn't come up with an answer."
+        reply, update["cut_off"] = final_reply(response.choices[0])
         # M8 step 5d: check the citations against the sections in `history`.
         check = verify_citations(reply, sources_sent(history))
         # The CLEANED reply also goes into memory (`message` is the same dict that's in
@@ -320,6 +323,7 @@ async def answer(member_id: str, message: str, conversation_id: str | None = Non
         "reply": "",
         "citations": [],
         "unverified_citations": [],
+        "cut_off": False,
         "pending_action": None,
     }
     # CONCEPT: ainvoke runs the graph from START until it reaches END, then returns
@@ -353,6 +357,7 @@ async def answer(member_id: str, message: str, conversation_id: str | None = Non
             cost_usd=final["turn_cost"],
             citations=[Citation(**c) for c in final["citations"]],
             unverified_citations=final["unverified_citations"],
+            cut_off=final["cut_off"],
         )
     result.conversation_id = conversation_id
     return result

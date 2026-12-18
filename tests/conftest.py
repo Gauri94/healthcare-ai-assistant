@@ -56,6 +56,11 @@ def text_reply(content: str) -> ChatCompletion:
     return _completion({"role": "assistant", "content": content}, "stop")
 
 
+def cut_off_reply(content: str | None) -> ChatCompletion:
+    """The model hit max_tokens: whatever it had written, wherever it was (step 4b-1b)."""
+    return _completion({"role": "assistant", "content": content}, "length")
+
+
 def tool_reply(*calls: tuple[str, dict | str]) -> ChatCompletion:
     """The model asks for one or more tools. Each call is (tool_name, arguments).
     Pass arguments as a dict (normal) or a raw string (to test invalid JSON)."""

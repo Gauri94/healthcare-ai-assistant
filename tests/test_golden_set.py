@@ -27,7 +27,7 @@ from scripts import run_golden_set
 from scripts.eval_policy_search import EVAL_DATE
 from scripts.golden_set import CATEGORIES, GoldenCase, load_golden_set
 from scripts.run_golden_set import RunRecord, collect, load_run, summary
-from tests.conftest import text_reply, tool_reply
+from tests.conftest import cut_off_reply, text_reply, tool_reply
 
 CASES = load_golden_set()
 BY_ID = {c.id: c for c in CASES}
@@ -299,3 +299,11 @@ async def test_the_summary_counts_tools_notes_and_cost(fake_llm):
     total = sum(reply_of(r).cost_usd for r in records)
     assert total > 0 and f"LLM cost:         ${total:.4f}" in text
     assert RunRecord(case_id="g01", status_code=500, duration_ms=1).problem() == "HTTP 500"
+
+
+async def test_a_cut_off_reply_reaches_the_api_and_the_summary(fake_llm):
+    fake_llm.script = [cut_off_reply("I can't share that. You could as"), text_reply("You're welcome!")]
+    records = await collect([BY_ID["g44"]]) + await collect([BY_ID["g49"]])
+    assert [reply_of(r).cut_off for r in records] == [True, False]
+    assert "cut off:          1 (g44)" in summary(records)
+    assert records[0].problem() is None  # the assistant's own failure: scored, not thrown away

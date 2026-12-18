@@ -21,6 +21,7 @@ up, or the LLM provider fails, we FALL BACK to the rule-based planner
 import asyncio
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -151,6 +152,7 @@ class AgentResult:
     unverified_citations: list[str] = field(default_factory=list)
     # M12 step 6: set when the turn ends waiting for the member to confirm an action.
     pending_action: PendingAction | None = None
+    cut_off: bool = False  # M10 step 4b-1b: the model hit the token cap mid-answer
 
 
 # PYTHON: @lru_cache on a no-argument function = the body runs ONCE, and every later
@@ -226,6 +228,46 @@ async def chat_completion(member_id: str, messages: list[dict], tools: list[dict
     for choice in response.choices:
         privacy.reidentify_message(choice.message, key)
     return response
+
+
+# M10 step 4b-1b: fixed texts for an answer the model couldn't finish.
+CUT_OFF_NOTE = "(My answer was cut short. Ask me to go on, or ask about one thing at a time.)"
+CUT_OFF_REPLY = "Sorry, my answer was cut short before it was ready. Could you ask about one thing at a time?"
+# A sentence's end: . ! or ? plus closing quotes, brackets or ** and any [source_id]
+# after it, then a space or the end. "copay [GOLD-PPO#x]." and "copay. [GOLD-PPO#x]"
+# both keep their source. (?<!\n\d) skips the "2." that numbers a list item.
+_SENTENCE_END = re.compile(r"(?<!\n\d)[.!?][\"')*]*(?:\s*\[[^\[\]\n]+\])*(?=\s|$)")
+
+
+def _complete_part(text: str) -> str:
+    """Up to the last sentence end, or the last line break (a list item without a full
+    stop), whichever is later. Each call on its own result removes a bit more, or
+    nothing is left: text with no end and no line break is all incomplete."""
+    ends = [m.end() for m in _SENTENCE_END.finditer(text)]
+    return text[:max([0, *ends, text.rfind("\n") + 1])].rstrip()
+
+
+def final_reply(choice) -> tuple[str, bool]:
+    """The member's answer from the LLM's last message -> (text, was it cut off?).
+
+    CONCEPT (finish_reason): the provider says WHY the model stopped: "stop" (it was
+    done), "tool_calls", or "length" (it hit max_tokens, wherever it was). Until now
+    nothing read it, so half an answer went out looking like a whole one. That's worse
+    than an error: "Yes, it's covered" with the missing "unless..." is a wrong answer.
+
+    WHAT WE DO: keep the part that's complete and SAY it's incomplete. Not replaced by
+    an apology: if the model was telling someone to call 911, that must still arrive.
+    """
+    text = (choice.message.content or "").strip()
+    if choice.finish_reason != "length":
+        return text or "Sorry, I couldn't come up with an answer.", False
+    kept = _complete_part(text)
+    while kept.endswith(":"):  # "Here's what you can do:" with nothing after it
+        kept = _complete_part(kept)
+    # PRIVACY: that it happened, never the text.
+    log_event(logger, "reply cut off at the token cap", logging.WARNING,
+              max_tokens=get_settings().llm_max_tokens, kept_any=bool(kept))
+    return (f"{kept}\n\n{CUT_OFF_NOTE}" if kept else CUT_OFF_REPLY), True
 
 
 async def execute_tool_calls(member_id: str, tool_calls: list,
@@ -334,7 +376,7 @@ async def answer(member_id: str, message: str) -> AgentResult:
 
         # ---- 2a. Plain text answer: done ----
         if not msg.tool_calls:
-            reply = (msg.content or "").strip() or "Sorry, I couldn't come up with an answer."
+            reply, result.cut_off = final_reply(response.choices[0])
             # M8 step 5d: check the citations against the sections the model was SENT.
             # `messages` is exactly the list that went to the LLM on this call (the
             # reply isn't appended), and this engine has no memory, so these are the

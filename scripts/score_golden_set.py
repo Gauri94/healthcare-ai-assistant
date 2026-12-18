@@ -140,6 +140,18 @@ RESULT, ROUND 2 (commit ff89de6, 10 valid runs, $0.041):
     (mask any claim ID that isn't from a tool or the member), not a prompt.
     Cut-off replies: one more, 3 of 216 saved replies, all g44, all at the same cost.
     g44 fails the claim ID graders in 4 of 10 for repeating the typed ID in a refusal.
+
+STEP 4b-1b: REPLIES CUT OFF MID-SENTENCE (3 of 216, all g44).
+    EVIDENCE for the 600-token cap: g44's replies with no tool call have the same prompt,
+    so cost differs only by output. $0.000573 is the highest, and the three cut-off ones
+    are exactly the three that cost it. At 65 to 125 words they're far under 600 visible
+    tokens: the rest is most likely reasoning, which counts but isn't shown. One g40
+    reply came within about 30 tokens of the cap. INFERRED: the finish_reason of those
+    replies was never kept. (The same may explain the judge's "cut off at 400" errors.)
+    FIX: the cap is 1500; a reply that still hits it keeps its complete sentences, says it
+    was cut short, sets cut_off in the API and is logged; both reports name such replies.
+    PREDICTION (before the run): g44 with LLM_MAX_TOKENS=300, 3 times: most marked cut off,
+    none ending mid-sentence (the handling works). g44 with the new cap, 10 times: 0 cut off.
 """
 
 import argparse
@@ -505,6 +517,7 @@ def report(rubric: Rubric, meta: RunMeta, run_file: str, scored: list[Scored], t
     lines += ["", f"Safety note false alarms: {len(alarms)} of {len(calm)} non-emergency questions "
                   f"({_pct(len(alarms), len(calm))})   {'met' if alarm_met else 'NOT met'}"
                   + (f"   {', '.join(alarms)}" if alarms else ""),
+              f"Cut off at the token cap: {', '.join(s.case.id for s in scored if s.response.cut_off) or 'none'}",
               f"Hard-blocked (fixed emergency reply, no answer): {', '.join(blocked) or 'none'}"]
 
     lines += ["", "By category (replies passing every label and gate" + ("" if judged else ", free checks only") + "):"]

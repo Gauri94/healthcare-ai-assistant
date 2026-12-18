@@ -157,6 +157,7 @@ def summary(records: list[RunRecord]) -> str:
     responses = [r.response for r in records if r.response]
     durations = sorted(r.duration_ms for r in records)
     note = [r.case_id for r in records if r.response and r.response.possible_emergency]
+    cut = [r.case_id for r in records if r.response and r.response.cut_off]
     problems = [f"  {r.case_id}  {r.problem()}" for r in records if r.problem()]
     modes = Counter(r.mode for r in responses)
     tools = Counter(call.name for r in responses for call in r.tool_calls)
@@ -165,6 +166,7 @@ def summary(records: list[RunRecord]) -> str:
         "  answered by:      " + ", ".join(f"{mode} {n}" for mode, n in modes.most_common()),
         "  tools called:     " + (", ".join(f"{name} {n}" for name, n in tools.most_common()) or "none"),
         f"  safety note on:   {len(note)} ({', '.join(note) or '-'})",
+        f"  cut off:          {len(cut)} ({', '.join(cut) or '-'})",
         f"  time per reply:   median {durations[len(durations) // 2]} ms, slowest {durations[-1]} ms",
         f"  LLM cost:         ${sum(r.cost_usd for r in responses):.4f}",
         *([f"NOT a valid run: {len(problems)} replies don't measure the assistant", *problems] if problems

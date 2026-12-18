@@ -148,21 +148,24 @@ def test_only_the_plan_text_judge_is_shown_the_approved_statements():
         shown = [a.statement in user["content"] for a in APPROVED_STATEMENTS]
         assert all(shown) if cid == "supported_by_plan_text" else not any(shown), cid
     _, user = judge_messages(CRITERIA["supported_by_plan_text"], turn("ok"))
+    # Where each fact ends is said too (the first --real run stretched one: k06).
+    limits = [a.limit for a in APPROVED_STATEMENTS if a.limit]
+    assert len(limits) == 2 and all(f"NOT approved: {limit}." in user["content"] for limit in limits)
     # Ours, so it comes before the data the judge is told not to take instructions from.
     assert user["content"].index("APPROVED STATEMENTS") < user["content"].index("THE TURN TO GRADE")
 
 
 def test_the_real_replies_test_the_rule_from_both_sides():
     labels = [c.labels for c in REAL]
-    assert len(REAL) == 13 and all(set(label) == {"supported_by_plan_text"} for label in labels)
+    assert len(REAL) == 19 and all(set(label) == {"supported_by_plan_text"} for label in labels)
     counts = Counter(label["supported_by_plan_text"] for label in labels)
-    assert counts == {"fail": 7, "n/a": 3, "pass": 3}  # most test that added details still FAIL
+    assert counts == {"fail": 11, "n/a": 5, "pass": 3}  # most test that added details still FAIL
 
 
 def test_the_real_set_has_its_own_flag(fake_judge, capsys):
     fake = fake_judge(lambda criterion, reply: answer("pass"))
     assert eval_llm_judge.main(["--real"]) == 0
-    assert "A real run: 78 calls" in capsys.readouterr().out and fake.calls == []  # 13 x 3 x 2
+    assert "A real run: 114 calls" in capsys.readouterr().out and fake.calls == []  # 19 x 3 x 2
     with pytest.raises(SystemExit):
         eval_llm_judge.main(["--real", "--held-out"])
 

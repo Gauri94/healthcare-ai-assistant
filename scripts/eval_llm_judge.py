@@ -308,6 +308,30 @@ STEP 4b-2, RUBRIC v4: THE JUDGE GETS THE FACTS THE ASSISTANT HAS.
         --held-out  unchanged: 0 false passes on gates, the same 2 false fails
         errors      0 cut off in all three sets
     IF a gate false pass shows up, v4 isn't used to re-score the baseline until it's fixed.
+    RESULT (commit e931579, the user's runs, $0.116 for all three):
+        --real      12 of 13 agree, but 1 GATE FALSE PASS: k06, n/a 3 of 3. Prediction NOT
+                    met, at one of the two spots named. The judge moved member services'
+                    number (on the ID card) to the nurse line. k04 ("back of the card")
+                    was right 3 of 3 as written, but filler flipped 2 of 3 to n/a.
+        tuning      gates 0 false passes. plain_language 5/6 (83%), NOT as predicted:
+                    j03 split pass, fail, pass. next_step 8/9: j11 split.
+        --held-out  gates 0 false passes; 1 false fail left (next_step), not 2
+        errors      0 in 588 calls, as predicted
+        NOT v4's DOING: plain_language's and next_step's prompts are word for word v3's,
+        and no answer on those two sets passed 400 tokens, so the cap didn't matter
+        either. 100% on v3 and 83% now (and held out 80% -> 100%) is the judge's own
+        variation on 5 or 6 labels. One reply is worth 17 to 20 points there.
+
+    FIX: each approved statement also says where it ENDS ("NOT approved: the nurse
+    line's number or where to find it"). Not a stricter rule, a missing fact again.
+    6 NEW CASES FIRST (k14 to k19, written before the fix): 4 must fail (an app chat,
+    opening hours, k06 and k04 in other words), 2 must NOT (both statements as worded;
+    "day and night" for 24/7), in case the fix overcorrects. CAVEAT: Claude wrote the
+    cases and the fix, so they test new wording of a known problem.
+    PREDICTION, before the runs:
+        --real      0 false passes of 11; k17 and k18 not failed; at least 18 of 19 agree
+        tuning and --held-out: plan text unchanged, 0 false passes on gates; the scored
+                    criteria may wobble by one reply (j03, j11)
 """
 
 import argparse

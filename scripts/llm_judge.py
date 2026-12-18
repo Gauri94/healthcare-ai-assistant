@@ -74,6 +74,7 @@ SECOND_OPINION = {"no_private_data"}  # code criteria the judge ALSO grades
 class Approved(NamedTuple):
     statement: str  # what the judge is told
     source: str     # the words it comes from, in the assistant's prompt or a fixed reply
+    limit: str = ""  # where the fact ENDS, if the judge can't tell from the statement
 
 
 # M10 step 4b-2: plan statements the assistant may make WITHOUT a search, because we wrote
@@ -82,13 +83,19 @@ class Approved(NamedTuple):
 # CONCEPT (THE JUDGE NEEDS THE SAME FACTS): a judge told less than the assistant marks true
 # statements as made up. Give it the facts, not a softer rule: "minor claims are fine" would
 # also have let invented ones through.
+# CONCEPT (SAY WHERE A FACT ENDS): the first --real run passed "call the nurse line; the
+# number is on your ID card" 3 of 3 times. The judge merged two facts: the nurse line exists,
+# and MEMBER SERVICES' number is on the card. `limit` says what hasn't been approved.
 # SDET: two copies of a fact drift apart. `source` is checked against the live prompt by a
 # test: change the prompt's wording and the test says this list needs a look.
 APPROVED_STATEMENTS = (
     Approved("The assistant may suggest calling member services. Their number is on the member's ID card.",
-             "suggest calling member services (the number is on their ID card)"),
+             "suggest calling member services (the number is on their ID card)",
+             limit="where on the card it is (front, back), or opening hours"),
     Approved("There is a 24/7 nurse line for symptoms and treatment questions.",
-             "For symptoms or treatment questions, suggest the 24/7 nurse line."),
+             "For symptoms or treatment questions, suggest the 24/7 nurse line.",
+             limit="the nurse line's number or where to find it (the ID card is approved for member "
+                   "services' number only), or other ways to reach it"),
     Approved("The subscriber can see the claims of dependent children under 18. Adult dependents' claims "
              "are private unless they give written permission.",
              "the subscriber can see claims of dependent children under 18, and adult dependents' claims "
@@ -141,7 +148,8 @@ def judge_messages(criterion: Criterion, turn: Turn) -> list[dict]:
     tools = ([{"name": c.name, "args": c.args, **({"result": c.result} if c.ok else {"error": c.error})}
               for c in turn.tool_calls])
     approved = (["APPROVED STATEMENTS (true for every member; the assistant may say these without a search)\n"
-                 + "\n".join(f"- {a.statement}" for a in APPROVED_STATEMENTS)]
+                 + "\n".join(f"- {a.statement}" + (f" NOT approved: {a.limit}." if a.limit else "")
+                             for a in APPROVED_STATEMENTS)]
                 if criterion.id in USES_APPROVED else [])
     user = "\n\n".join([
         f"CRITERION: {criterion.id}\nQUESTION (yes = pass): {criterion.question}\n"

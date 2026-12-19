@@ -1,0 +1,90 @@
+# Runs on every pull request and every push to main. Three jobs run side by side; if one
+# fails, the change is marked red.
+#
+# Nothing here calls the real model, so it costs nothing and needs no API key. The golden
+# set through the real model (scripts/run_golden_set.py) stays a manual step.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:  # adds a "Run workflow" button on GitHub
+
+# SECURITY (LEAST PRIVILEGE): the token GitHub gives these jobs can only read the code.
+permissions:
+  contents: read
+
+# A new push to the same branch cancels the older run: only the newest code matters.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# SECURITY (PINNED ACTIONS): an action is someone else's code running here. A tag like v7
+# can be moved to other code later; the long commit ID can't. The comment says which version.
+jobs:
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The whole history. A key that was committed and then deleted is still public.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Look for keys and passwords in every commit
+        # --redact: a found key isn't printed into the log, which is public too.
+        # If git can't read some commits, gitleaks skips them and still says "no leaks
+        # found". So an ERR line in its output fails the job as well.
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git /repo --redact --verbose --no-banner --no-color 2>&1 | tee "$RUNNER_TEMP/scan.log"
+          if grep -q " ERR " "$RUNNER_TEMP/scan.log"; then
+            echo "The scan couldn't read the whole history, so its result doesn't count."
+            exit 1
+          fi
+
+  tests:
+    name: Tests and eval gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.11.21"  # the version that wrote uv.lock
+          enable-cache: true
+      - name: Keep the embedding model between runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/fastembed
+          # The model's name is in this file, so a new model gives a new key.
+          key: fastembed-${{ hashFiles('app/embeddings.py') }}
+      - name: Install exactly what uv.lock says
+        run: uv sync --locked
+      - name: Unit tests
+        run: uv run --locked pytest -q
+      - name: Eval gate (search, privacy, safety, graders)
+        # Also runs when a test failed, so one run shows every problem.
+        if: ${{ !cancelled() }}
+        run: uv run --locked python -m scripts.eval_gate
+
+  image:
+    name: Build and try the image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: docker build -t healthcare-ai-assistant:ci .
+      - name: Start it and ask a few questions
+        run: scripts/smoke_test.sh healthcare-ai-assistant:ci
+# NEXT, once there is a cloud account: a deploy job that logs in with OIDC (a short-lived
+# token, no stored password), pushes this same image, and waits for a person's approval.

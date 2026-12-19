@@ -15,10 +15,18 @@ import re
 import openai
 import pytest
 
-from app import agent, budget, config, data, llm_agent
+from app import agent, budget, config, data, llm_agent, policy_search
 from app.tool_specs import TOOL_SPECS
 from app.llm_agent import CUT_OFF_NOTE, CUT_OFF_REPLY
 from tests.conftest import ask, cut_off_reply, logged, text_reply, tool_reply
+
+
+@pytest.fixture(scope="module", autouse=True)
+def warm_search():
+    # The app loads the search model at startup, before the first member. Without this the
+    # first search test loads it, and on a new machine also DOWNLOADS it, inside the tool's
+    # 2 s limit. It passed on the laptop only because the model was already on the disk.
+    policy_search.warm_up()
 
 
 # =============================================================================

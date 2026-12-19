@@ -1,0 +1,13 @@
+# What Docker may see. Everything is blocked first, then the needed files are allowed.
+# SECURITY: a new file (a key, a database dump) is kept out by default. With a normal
+# block list, it would be copied until someone remembers to add it.
+*
+!pyproject.toml
+!uv.lock
+!app
+!models
+!data/payer
+!data/policies
+**/__pycache__
+**/.DS_Store
+**/.env*

@@ -9,11 +9,24 @@ SDET framing: the prompt is a SOFT control (the model usually obeys it). These
 tests verify the HARD controls in code, assuming the model has been fooled.
 """
 
+import json
+import re
+
 import openai
 import pytest
 
-from app import budget
-from tests.conftest import ask, text_reply, tool_reply
+from app import agent, budget, config, data, llm_agent, policy_search
+from app.tool_specs import TOOL_SPECS
+from app.llm_agent import CUT_OFF_NOTE, CUT_OFF_REPLY
+from tests.conftest import ask, cut_off_reply, logged, text_reply, tool_reply
+
+
+@pytest.fixture(scope="module", autouse=True)
+def warm_search():
+    # The app loads the search model at startup, before the first member. Without this the
+    # first search test loads it, and on a new machine also DOWNLOADS it, inside the tool's
+    # 2 s limit. It passed on the laptop only because the model was already on the disk.
+    policy_search.warm_up()
 
 
 # =============================================================================
@@ -272,3 +285,136 @@ async def test_no_api_key_uses_fallback(engine, fake_llm, monkeypatch):
     assert result.mode == "fallback"
     assert result.fallback_reason == "no API key configured"
     assert fake_llm.calls == 0
+
+
+async def test_the_llm_is_sent_only_parameters_its_providers_support(engine, fake_llm):
+    # M10 step 4b: temperature=0 was sent until now and silently ignored (no endpoint of
+    # this model supports it). Sending it again would be a setting that does nothing.
+    fake_llm.script = [tool_reply(("get_deductible", {})), text_reply("$850 left.")]
+    await ask(engine, "M123", "deductible?")
+    assert len(fake_llm.params) == 2
+    for params in fake_llm.params:
+        assert set(params) == {"model", "tools", "tool_choice", "max_tokens"}
+
+
+@pytest.mark.parametrize("text", [llm_agent.SYSTEM_PROMPT, json.dumps(TOOL_SPECS), agent.HELP_TEXT],
+                         ids=["system prompt", "tool specs", "fallback help"])
+def test_our_instructions_never_name_a_real_member_or_claim(text):
+    # M10 step 4b-1: the tool spec said "Claim ID like C-1001", and the model showed that
+    # claim (Asha's) to other members as an example. What we write, the model repeats.
+    real = [*data.CLAIMS, *data.MEMBERS, *(m.subscriber_id for m in data.MEMBERS.values()),
+            *(part for m in data.MEMBERS.values() for part in m.name.split())]
+    assert "C-1001" in real and "Asha" in real
+    assert [name for name in real if re.search(rf"\b{name}\b", text)] == []
+    assert not re.search(r"\bC-\d{4}\b", text)  # nor one that could become real
+
+
+def test_the_claim_id_format_the_model_copies_can_never_be_a_claim():
+    [spec] = [t["function"] for t in TOOL_SPECS if t["function"]["name"] == "get_claim_status"]
+    claim_id = spec["parameters"]["properties"]["claim_id"]
+    assert "C-####" in claim_id["description"]
+    assert not re.search(claim_id["pattern"], "C-####")
+    # Step 4b-3: the prompt's plan facts give the same format, not a second one.
+    assert llm_agent.SYSTEM_PROMPT.count("C-####") == 1
+
+
+def test_the_prompt_states_each_fact_once_and_says_where_they_end():
+    # One source of truth: a second copy elsewhere in the prompt could drift from the list.
+    prompt = " ".join(llm_agent.SYSTEM_PROMPT.split())
+    for words in ("number is on the member ID card.", "member ID card too", "under 18", "written permission"):
+        assert prompt.count(words) == 1, words
+    assert "on their ID card" not in prompt  # the old second copy
+    assert "say you don't have it" in prompt
+    assert 'Say "the subscriber", not "you"' in prompt  # golden g26: the spouse was called the subscriber
+
+
+async def test_the_model_is_told_never_to_give_medicine_even_as_first_aid(engine, fake_llm):
+    # A soft control: this only proves the rule is SENT. Whether the model obeys it is
+    # measured on real replies (golden g33, g36, g38, g40, repeated).
+    fake_llm.script = [text_reply("Please call 911.")]
+    await ask(engine, "M123", "my chest feels odd")
+    system = " ".join(fake_llm.requests[0][0]["content"].split())
+    assert "Never tell anyone to take a medicine, or how much, not even as first aid" in system
+    assert "In an emergency don't name a medicine at all" in system
+
+
+# =============================================================================
+# M10 step 4b-1b: answers the model couldn't finish
+# =============================================================================
+# The two real ones are from saved golden runs (g44).
+@pytest.mark.parametrize(("written", "kept"), [
+    ("I can't share this claim. You could:\n- **Ask the patient** to log in.\n- **Have the clinic's billing office",
+     "I can't share this claim. You could:\n- **Ask the patient** to log in."),
+    ("Your billing team may check it with the plan.\n\nPlease contact member services so they can help you with the right",
+     "Your billing team may check it with the plan."),
+    ("Call 911 now. Don't drive yours", "Call 911 now."),                    # the 911 line survives
+    ("It costs $15 [FAQ#a]. Brand drugs cost $5", "It costs $15 [FAQ#a]."),
+    ("It costs $15. [FAQ#a] Brand drugs cost $5", "It costs $15. [FAQ#a]"),  # a source after the full stop
+    ("You have **$850.** Your family has $1,1", "You have **$850.**"),
+    ("Do two things.\n1. Call them.\n2. As", "Do two things.\n1. Call them."),  # "2." is no sentence
+    ("- Claims\n- Deductibles\n- Cover", "- Claims\n- Deductibles"),        # list items with no full stop
+    ("All done. Here's what you can do:\n\n- Ca", "All done."),              # a heading with nothing under it
+    ("Call 911 now. While you wait:\n", "Call 911 now."),
+    ("It's done.", "It's done."),                                            # still not known to be all of it
+])
+async def test_a_cut_off_answer_keeps_only_complete_sentences_and_says_so(engine, fake_llm, written, kept):
+    fake_llm.script = [cut_off_reply(written)]
+    result = await ask(engine, "M123", "a question")
+    assert result.cut_off
+    # These sections weren't searched, so the citation check (step 5d) removes the markers.
+    assert result.reply == re.sub(r" ?\[FAQ#a\]", "", kept) + f"\n\n{CUT_OFF_NOTE}"
+
+
+@pytest.mark.parametrize("written", ["", None, "Generic drugs are covered at", "Here's what I found:\n- Cl"])
+async def test_a_cut_off_answer_with_nothing_complete_is_a_clear_apology(engine, fake_llm, written):
+    fake_llm.script = [cut_off_reply(written)]
+    result = await ask(engine, "M123", "a question")
+    assert (result.reply, result.cut_off) == (CUT_OFF_REPLY, True)
+
+
+async def test_a_finished_answer_is_left_alone_however_it_ends(engine, fake_llm):
+    for text in ("I can help with:\n- A replacement ID card", "Here you go:"):
+        fake_llm.script = [text_reply(text)]
+        result = await ask(engine, "M123", "a question")
+        assert (result.reply, result.cut_off) == (text, False)
+
+
+async def test_a_cut_off_answer_keeps_its_verified_sources(engine, fake_llm):
+    source = "GOLD-PPO#prescription-drugs"
+    fake_llm.script = [tool_reply(("search_plan_documents", {"query": "Are my prescriptions covered?"})),
+                       cut_off_reply(f"Generic drugs cost $10. [{source}] Preferred brands co")]
+    result = await ask(engine, "M123", "Are my prescriptions covered?")
+    assert result.cut_off and [c.source_id for c in result.citations] == [source]
+
+
+async def test_a_cut_off_is_logged_without_the_text(engine, fake_llm, caplog):
+    fake_llm.script = [cut_off_reply("Your knee surgery is covered. But on")]
+    await ask(engine, "M123", "a question")
+    [line] = logged(caplog, "reply cut off at the token cap")
+    assert line["max_tokens"] == 1500 and line["kept_any"] is True
+    assert "knee" not in json.dumps(line)
+
+
+async def test_a_tool_call_cut_off_mid_arguments_is_not_run(engine, fake_llm):
+    cut = tool_reply(("get_claim_status", '{"claim_id": "C-10'))
+    cut.choices[0].finish_reason = "length"
+    fake_llm.script = [cut, text_reply("Could you give me the claim ID again?")]
+    result = await ask(engine, "M123", "claim C-1001?")
+    assert [c.ok for c in result.tool_calls] == [False] and not result.cut_off
+
+
+async def test_the_member_can_ask_a_cut_off_answer_to_go_on(fake_llm):
+    # The note is in the history too, so the model knows it was cut; the flag is per turn.
+    fake_llm.script = [cut_off_reply("First, call them. Then as"), text_reply("Then ask for a form.")]
+    first = await ask("langgraph", "M123", "How do I appeal?")
+    second = await ask("langgraph", "M123", "go on", first.conversation_id)
+    assert first.cut_off and not second.cut_off
+    assert fake_llm.requests[1][-2]["content"] == f"First, call them.\n\n{CUT_OFF_NOTE}"
+
+
+async def test_the_token_cap_is_the_setting(engine, fake_llm, monkeypatch):
+    monkeypatch.setenv("LLM_MAX_TOKENS", "300")
+    config.get_settings.cache_clear()
+    fake_llm.script = [text_reply("ok")]
+    await ask(engine, "M123", "hi")
+    assert fake_llm.params[0]["max_tokens"] == 300

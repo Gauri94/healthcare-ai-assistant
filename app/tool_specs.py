@@ -52,7 +52,15 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     # JSON Schema "pattern" documents the format for the model. We still
                     # validate in code, because the model can ignore the schema.
                     "claim_id": {"type": "string", "pattern": "^C-\\d{4}$",
-                                 "description": "Claim ID like C-1001."},
+                                 # M10 step 4b-1: this said "Claim ID like C-1001." The model
+                                 # repeats what it's given: 4 of 50 replies showed C-1001, a
+                                 # REAL member's claim, as a format example, once to a member
+                                 # of another family. First fix: the format in words plus "don't
+                                 # make up an example ID". Result: it made up C-1234 in 15 of 40
+                                 # replies. A model follows an example better than a "don't", so
+                                 # now it gets one to copy that can never be anyone's claim.
+                                 # A test checks that nothing we send the model names real data.
+                                 "description": "Claim ID, in the format C-#### (each # is a digit)."},
                 },
                 "required": ["claim_id"],
             },

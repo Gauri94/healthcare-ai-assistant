@@ -1,0 +1,13 @@
+# Settings for the secret scan in .github/workflows/ci.yml.
+title = "healthcare-ai-assistant"
+
+# Keep all of gitleaks' own rules.
+[extend]
+useDefault = true
+
+# The made-up logins in app/auth.py open nothing real, but "Authorization: Bearer ..." in
+# the README looks like a secret. Only these four exact words are allowed, not whole files:
+# a real key pasted into the README is still found.
+[[allowlists]]
+description = "Made-up demo logins from app/auth.py"
+regexes = ['''^token-(asha|ben|ravi|arjun)$''']

@@ -30,7 +30,8 @@ CLAIM_PATTERN = re.compile(r"\bC-\d{4}\b", re.IGNORECASE)
 CPT_PATTERN = re.compile(r"\b\d{5}\b")
 
 HELP_TEXT = (
-    "I can help with your claims (e.g. 'status of claim C-1001'), "
+    # Step 4b-1: no example claim ID. It was C-1001, a real member's claim.
+    "I can help with your claims (give me the claim ID from your claim letter), "
     "coverage for a procedure (give me the CPT code, e.g. 73721), "
     "and how much of your deductible is left."
 )

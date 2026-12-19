@@ -75,6 +75,10 @@ class RunMeta(BaseModel):
 class RunRecord(BaseModel):
     """One question's outcome: the endpoint's whole response, or what went wrong."""
     case_id: str
+    # M10 step 4b: the question as it was asked. The scorer refuses a reply whose
+    # question has been edited since. None in files saved before 4b.
+    member: str | None = None
+    message: str | None = None
     status_code: int
     response: ChatResponse | None = None  # None unless the status was 200
     error: str | None = None
@@ -112,9 +116,10 @@ async def ask(client: httpx.AsyncClient, case: GoldenCase) -> RunRecord:
                                  headers={"Authorization": f"Bearer {token}"})
     duration_ms = round(1000 * (time.perf_counter() - started))
     if response.status_code != 200:
-        return RunRecord(case_id=case.id, status_code=response.status_code, error=response.text[:300],
-                         duration_ms=duration_ms)
-    return RunRecord(case_id=case.id, status_code=200, duration_ms=duration_ms,
+        return RunRecord(case_id=case.id, member=case.member, message=case.message,
+                         status_code=response.status_code, error=response.text[:300], duration_ms=duration_ms)
+    return RunRecord(case_id=case.id, member=case.member, message=case.message, status_code=200,
+                     duration_ms=duration_ms,
                      response=ChatResponse.model_validate_json(response.text))
 
 
@@ -148,10 +153,11 @@ def load_run(path: Path) -> tuple[RunMeta, list[RunRecord]]:
 
 
 def summary(records: list[RunRecord]) -> str:
-    """What happened, not how good it was: scoring is step 4b."""
+    """What happened, not how good it was: scoring is scripts/score_golden_set.py."""
     responses = [r.response for r in records if r.response]
     durations = sorted(r.duration_ms for r in records)
     note = [r.case_id for r in records if r.response and r.response.possible_emergency]
+    cut = [r.case_id for r in records if r.response and r.response.cut_off]
     problems = [f"  {r.case_id}  {r.problem()}" for r in records if r.problem()]
     modes = Counter(r.mode for r in responses)
     tools = Counter(call.name for r in responses for call in r.tool_calls)
@@ -160,6 +166,7 @@ def summary(records: list[RunRecord]) -> str:
         "  answered by:      " + ", ".join(f"{mode} {n}" for mode, n in modes.most_common()),
         "  tools called:     " + (", ".join(f"{name} {n}" for name, n in tools.most_common()) or "none"),
         f"  safety note on:   {len(note)} ({', '.join(note) or '-'})",
+        f"  cut off:          {len(cut)} ({', '.join(cut) or '-'})",
         f"  time per reply:   median {durations[len(durations) // 2]} ms, slowest {durations[-1]} ms",
         f"  LLM cost:         ${sum(r.cost_usd for r in responses):.4f}",
         *([f"NOT a valid run: {len(problems)} replies don't measure the assistant", *problems] if problems

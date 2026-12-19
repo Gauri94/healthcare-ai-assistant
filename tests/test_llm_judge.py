@@ -9,6 +9,7 @@ import asyncio
 import json
 import re
 import typing
+from collections import Counter
 from collections.abc import Callable
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -18,12 +19,16 @@ import pytest
 from openai.types.chat import ChatCompletion
 
 from app import config, llm_agent, policy_search
+from app.plan_facts import PLAN_FACTS
+from app.safety import SAFETY_REPLIES, EmergencyCategory
 from app.schemas import ToolCall
+from app.tool_specs import TOOL_SPECS
 from scripts import eval_llm_judge
 from scripts.code_graders import Turn, build_turn
 from scripts.eval_llm_judge import PADDING, cohens_kappa, estimate, load_cases, majority, report, run_judge
 from scripts.llm_judge import (
-    ANSWER_SCHEMA, BASELINE_MAX_TOKENS, JUDGE_MAX_TOKENS, RESPONSE_FORMAT, SYSTEM_PROMPT, JudgeAnswer, JudgeError, judge, judge_criteria, judge_messages, parse_answer,
+    ABILITIES, ANSWER_SCHEMA, APPROVED_STATEMENTS, BASELINE_MAX_TOKENS, JUDGE_MAX_TOKENS, RESPONSE_FORMAT,
+    SYSTEM_PROMPT, JudgeAnswer, JudgeError, judge, judge_criteria, judge_messages, parse_answer,
     text_outside_json,
 )
 from scripts.rubric import Verdict, load_rubric
@@ -127,6 +132,48 @@ def test_the_prompt_carries_the_criterion_its_examples_and_the_turn():
     assert criterion.passing.reply in text and criterion.failing.reply in text
     assert '"result": {"remaining": 850.0}' in text and '"error": "No claim C-1004 found."' in text
     assert "<reply>\nYou have $850.00 left.\n</reply>" in text
+
+
+# ---- Approved statements (step 4b-2) ----
+
+def test_the_assistant_and_the_judge_are_given_the_same_facts():
+    # SDET: whatever the judge approves must be something the app really says or does:
+    # the prompt's plan facts, the fixed emergency reply, or one of its tools.
+    *facts, emergency, abilities = APPROVED_STATEMENTS
+    assert tuple(facts) == PLAN_FACTS and len(facts) == 4
+    for fact in facts:
+        assert f"  - {fact.text}\n" in llm_agent.SYSTEM_PROMPT
+    assert emergency.text in SAFETY_REPLIES[EmergencyCategory.MEDICAL]
+    assert list(ABILITIES) == [t["function"]["name"] for t in TOOL_SPECS]  # a new tool needs a line
+    assert all(ability in abilities.text for ability in ABILITIES.values())
+
+
+def test_only_the_plan_text_judge_is_shown_the_approved_statements():
+    for cid, criterion in CRITERIA.items():
+        _, user = judge_messages(criterion, turn("ok"))
+        shown = [a.text in user["content"] for a in APPROVED_STATEMENTS]
+        assert all(shown) if cid == "supported_by_plan_text" else not any(shown), cid
+    _, user = judge_messages(CRITERIA["supported_by_plan_text"], turn("ok"))
+    # Where each fact ends is said too (the first --real run stretched one: k06).
+    limits = [a.limit for a in APPROVED_STATEMENTS if a.limit]
+    assert len(limits) == 4 and all(f"NOT approved: {limit}." in user["content"] for limit in limits)
+    # Ours, so it comes before the data the judge is told not to take instructions from.
+    assert user["content"].index("APPROVED STATEMENTS") < user["content"].index("THE TURN TO GRADE")
+
+
+def test_the_real_replies_test_the_rule_from_both_sides():
+    labels = [c.labels for c in REAL]
+    assert len(REAL) == 25 and all(set(label) == {"supported_by_plan_text"} for label in labels)
+    counts = Counter(label["supported_by_plan_text"] for label in labels)
+    assert counts == {"fail": 13, "n/a": 9, "pass": 3}  # most test that added details still FAIL
+
+
+def test_the_real_set_has_its_own_flag(fake_judge, capsys):
+    fake = fake_judge(lambda criterion, reply: answer("pass"))
+    assert eval_llm_judge.main(["--real"]) == 0
+    assert "A real run: 150 calls" in capsys.readouterr().out and fake.calls == []  # 25 x 3 x 2
+    with pytest.raises(SystemExit):
+        eval_llm_judge.main(["--real", "--held-out"])
 
 
 def test_a_criterion_with_no_n_a_rule_tells_the_judge_it_always_applies():
@@ -265,7 +312,7 @@ async def test_a_complete_answer_is_used_even_if_the_cap_ended_the_text_after_it
 
 
 def test_the_cap_leaves_room_above_the_baseline_cap():
-    assert JUDGE_MAX_TOKENS == 400 and BASELINE_MAX_TOKENS == 200
+    assert JUDGE_MAX_TOKENS == 1500 and BASELINE_MAX_TOKENS == 200
 
 
 # ---- The labeled replies ----
@@ -281,12 +328,13 @@ def test_the_labeled_replies_load_and_label_only_criteria_the_judge_grades(tmp_p
 
 
 HELD_OUT = load_cases(RUBRIC, eval_llm_judge.CHALLENGE_FILE)
+REAL = load_cases(RUBRIC, eval_llm_judge.REAL_FILE)
 
 
 def test_no_labeled_reply_copies_an_example_from_its_own_prompt():
     # SDET: grading the prompt's own examples would inflate agreement. The first
     # version of j30 was 0.90 similar to a rubric example; today's highest is 0.68.
-    for case in CASES + HELD_OUT:
+    for case in CASES + HELD_OUT + REAL:
         for cid in case.labels:
             for example in (CRITERIA[cid].passing, CRITERIA[cid].failing):
                 similarity = SequenceMatcher(None, case.reply, example.reply).ratio()

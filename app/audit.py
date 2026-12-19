@@ -61,6 +61,7 @@ FIELDS = frozenset({
     "redactions",                       # {"NAME": 1, "PHONE": 1}: counts, not text
     "possible_emergency", "category", "rule", "source", "score", "threshold",  # safety layer
     "count", "reason", "max_steps",     # warnings
+    "max_tokens", "kept_any",           # a cut-off reply: the cap, and true/false
     "approve", "action_id",             # the confirm endpoint
     "cost_usd", "duration_ms",
 })

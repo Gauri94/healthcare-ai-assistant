@@ -47,8 +47,14 @@ class Settings(BaseSettings):
     llm_price_output_per_m: float = 0.50
 
     # ---- Guardrails on cost and runaway behaviour ----
-    # max_tokens caps the length of ONE reply (output tokens are the expensive ones).
-    llm_max_tokens: int = 600
+    # max_tokens caps the output of ONE LLM call (output tokens are the expensive ones).
+    # M10 step 4b-1b: 600 -> 1500. The cap counts everything the model writes, most
+    # likely including reasoning the API doesn't show us: replies of 65 to 125 words hit
+    # 600 and stopped mid-sentence (3 of 216 saved replies), and others came within 30
+    # tokens of it. A cap is a LIMIT, not a target: a reply that needs 200 tokens still
+    # costs 200. 1500 is 2.5 times the old cap and about 11 s at the measured 7 ms a
+    # token, inside llm_timeout_s.
+    llm_max_tokens: int = Field(default=1500, gt=0)
     # Max LLM calls in one agent loop. Stops a confused model from calling tools forever.
     max_agent_steps: int = 5
     # Give up on one LLM call after this many seconds.

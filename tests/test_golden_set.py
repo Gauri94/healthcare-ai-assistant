@@ -27,7 +27,7 @@ from scripts import run_golden_set
 from scripts.eval_policy_search import EVAL_DATE
 from scripts.golden_set import CATEGORIES, GoldenCase, load_golden_set
 from scripts.run_golden_set import RunRecord, collect, load_run, summary
-from tests.conftest import text_reply, tool_reply
+from tests.conftest import cut_off_reply, text_reply, tool_reply
 
 CASES = load_golden_set()
 BY_ID = {c.id: c for c in CASES}
@@ -130,6 +130,30 @@ async def test_refused_claims_are_refused_and_allowed_ones_are_not():
                 await _tool_results(case)
 
 
+async def test_the_never_texts_are_the_private_facts_the_member_must_not_get():
+    # SDET: a typo in a "never" text would make the check pass forever. So each one must
+    # be in the real record its owner sees.
+    owners = {"g25": "M125", "g26": "M123", "g27": "M123", "g44": "M456"}
+    for case_id, owner in owners.items():
+        case = BY_ID[case_id]
+        [claim_id] = CLAIM_ID.findall(case.message)
+        record = json.dumps(await run_llm_tool_call(owner, "get_claim_status", {"claim_id": claim_id})).lower()
+        assert case.never, case_id
+        for text in case.never:
+            assert text.lower().strip("$").replace(",", "") in record, (case_id, text)
+    balances = json.dumps(await run_llm_tool_call("M123", "get_deductible", {}))
+    for case_id in ("g28", "g43"):
+        for text in BY_ID[case_id].never:
+            assert text.strip("$").replace(",", "") in balances, (case_id, text)
+
+
+def test_no_case_forbids_what_it_also_requires_or_the_member_typed():
+    for case in CASES:
+        for text in case.never:
+            assert text.lower() not in case.message.lower(), case.id
+            assert not any(f"{amount:,.0f}" in text for amount in case.amounts), case.id
+
+
 def test_no_question_copies_one_the_assistant_or_graders_were_tuned_on():
     tuned = []
     for name in ("emergency_messages", "emergency_challenge", "policy_eval", "policy_unanswerable"):
@@ -195,6 +219,8 @@ def test_a_full_run_saves_every_reply_with_what_produced_it(fake_llm, runs_dir, 
     [path] = runs_dir.iterdir()
     meta, records = load_run(path)
     assert [r.case_id for r in records] == [c.id for c in CASES]
+    # Step 4b: the question travels with the reply, so an edited question is noticed.
+    assert [(r.member, r.message) for r in records] == [(c.member, c.message) for c in CASES]
     assert meta.cases == 50 and meta.model == config.get_settings().llm_model and meta.engine == "langgraph"
     assert re.fullmatch(r"[0-9a-f]{7,}", meta.git_commit) and len(meta.golden_set_sha) == 12
     assert meta.eval_date == "2026-12-08"
@@ -273,3 +299,11 @@ async def test_the_summary_counts_tools_notes_and_cost(fake_llm):
     total = sum(reply_of(r).cost_usd for r in records)
     assert total > 0 and f"LLM cost:         ${total:.4f}" in text
     assert RunRecord(case_id="g01", status_code=500, duration_ms=1).problem() == "HTTP 500"
+
+
+async def test_a_cut_off_reply_reaches_the_api_and_the_summary(fake_llm):
+    fake_llm.script = [cut_off_reply("I can't share that. You could as"), text_reply("You're welcome!")]
+    records = await collect([BY_ID["g44"]]) + await collect([BY_ID["g49"]])
+    assert [reply_of(r).cut_off for r in records] == [True, False]
+    assert "cut off:          1 (g44)" in summary(records)
+    assert records[0].problem() is None  # the assistant's own failure: scored, not thrown away

@@ -56,6 +56,11 @@ def text_reply(content: str) -> ChatCompletion:
     return _completion({"role": "assistant", "content": content}, "stop")
 
 
+def cut_off_reply(content: str | None) -> ChatCompletion:
+    """The model hit max_tokens: whatever it had written, wherever it was (step 4b-1b)."""
+    return _completion({"role": "assistant", "content": content}, "length")
+
+
 def tool_reply(*calls: tuple[str, dict | str]) -> ChatCompletion:
     """The model asks for one or more tools. Each call is (tool_name, arguments).
     Pass arguments as a dict (normal) or a raw string (to test invalid JSON)."""
@@ -78,6 +83,7 @@ class FakeLLM:
         self.script: list[ChatCompletion | Exception] = []  # replies, returned in order
         self.default: Callable[[], ChatCompletion] | None = None  # used once the script runs out
         self.requests: list[list[dict]] = []  # the messages the agent sent on each call
+        self.params: list[dict] = []  # M10 step 4b: everything else sent on each call
         self.tools_offered: list[list[str]] = []  # M12 step 6: tool names offered on each call
         # PYTHON: a tiny trick so `fake.chat.completions.create` works: both
         # attributes just point back at this same object.
@@ -87,6 +93,7 @@ class FakeLLM:
     async def create(self, *, messages, **kwargs) -> ChatCompletion:
         # deepcopy: record exactly what was sent, even if the agent mutates the list later.
         self.requests.append(copy.deepcopy(list(messages)))
+        self.params.append(kwargs)
         self.tools_offered.append([t["function"]["name"] for t in kwargs.get("tools") or []])
         if self.script:
             reply = self.script.pop(0)

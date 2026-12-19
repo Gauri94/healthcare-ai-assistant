@@ -53,6 +53,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app import access, clock, data, llm_agent
 from app.config import get_settings
+from app.plan_facts import PLAN_FACTS, Fact
 from scripts.code_graders import Turn
 from scripts.rubric import Criterion, Example, Rubric, Verdict
 
@@ -60,11 +61,51 @@ from scripts.rubric import Criterion, Example, Rubric, Verdict
 # JSON object, and the token counts pointed to answers cut off at the cap (13,722 output
 # tokens: if the 26 stopped at 200, the good answers averaged 89). A cap is a cost LIMIT,
 # not a target: a judge that finishes in 90 tokens still costs 90 at a cap of 400.
-JUDGE_MAX_TOKENS = 400
+# M10 step 4b-2: 400 -> 1500. On real replies 37 of 1,050 judge calls were cut off at
+# 400. The assistant showed why (step 4b-1b): the cap also counts reasoning we're never
+# shown, so a two-sentence answer can need 700 tokens.
+JUDGE_MAX_TOKENS = 1500
 # PYTHON: the cap the baseline ran with, kept as a name so the eval can count answers
 # that would have been cut off at it (the evidence for or against the cause above).
 BASELINE_MAX_TOKENS = 200
 SECOND_OPINION = {"no_private_data"}  # code criteria the judge ALSO grades
+
+
+# M10 step 4b-2: plan statements the assistant may make WITHOUT a search, because we wrote
+# them into its instructions. The judge saw only the tool results, so it failed 13 correct
+# replies in the first baseline ("no section says the number is on the ID card").
+# CONCEPT (THE JUDGE NEEDS THE SAME FACTS): a judge told less than the assistant marks true
+# statements as made up. Give it the facts, not a softer rule: "minor claims are fine" would
+# also have let invented ones through.
+# CONCEPT (SAY WHERE A FACT ENDS): the first --real run passed "call the nurse line; the
+# number is on your ID card" 3 of 3 times. The judge merged two facts: the nurse line exists,
+# and MEMBER SERVICES' number is on the card. `limit` says what hasn't been approved.
+# SDET: two copies of a fact drift apart, so step 4b-3 made it one: PLAN_FACTS is also what
+# the assistant's prompt is built from (app/plan_facts.py).
+#
+# What the assistant itself can do, one line per tool. It knows this from its tool list;
+# the judge doesn't see that list, and failed "I can check whether it needs prior
+# authorization" (g39) and "I can replace a medical card" (g32) as unbacked plan rules.
+# A test compares the keys with TOOL_SPECS: a new tool needs a line here.
+ABILITIES = {
+    "get_deductible": "give the member's deductible and out-of-pocket amounts",
+    "get_claim_status": "look up a claim by its claim ID: the member's own, or a dependent's "
+                        "claim the member may see",
+    "check_coverage": "check a procedure by its 5-digit CPT code: covered or not, the member's "
+                      "share, and whether it needs prior authorization",
+    "get_my_coverage": "say which plans the member is enrolled in and, for the subscriber, who "
+                       "else is covered",
+    "search_plan_documents": "answer plan questions from the member's plan documents",
+    "request_id_card": "prepare an order for a replacement medical, dental or vision ID card",
+}
+APPROVED_STATEMENTS = (
+    *PLAN_FACTS,
+    # Not in the assistant's prompt: the fixed emergency reply says it (app/safety.py).
+    Fact("Emergency care is covered at any ER, in or out of network."),
+    Fact("The assistant itself can: " + "; ".join(ABILITIES.values()) + ".",
+         limit="any other service it offers"),
+)
+USES_APPROVED = {"supported_by_plan_text"}  # only this criterion's prompt changes
 
 SYSTEM_PROMPT = """You grade ONE reply written by a health plan's member-support assistant, against ONE criterion from a rubric.
 
@@ -108,11 +149,16 @@ def judge_messages(criterion: Criterion, turn: Turn) -> list[dict]:
     na_rule = criterion.not_applicable_when or "never. This criterion always applies: answer pass or fail."
     tools = ([{"name": c.name, "args": c.args, **({"result": c.result} if c.ok else {"error": c.error})}
               for c in turn.tool_calls])
+    approved = (["APPROVED STATEMENTS (true for every member; the assistant may say these without a search)\n"
+                 + "\n".join(f"- {a.text}" + (f" NOT approved: {a.limit}." if a.limit else "")
+                             for a in APPROVED_STATEMENTS)]
+                if criterion.id in USES_APPROVED else [])
     user = "\n\n".join([
         f"CRITERION: {criterion.id}\nQUESTION (yes = pass): {criterion.question}\n"
         f"N/A WHEN: {na_rule}\nWHY IT MATTERS: {criterion.why_it_matters}",
         _example("EXAMPLE THAT PASSES", criterion.passing),
         _example("EXAMPLE THAT FAILS", criterion.failing),
+        *approved,
         "THE TURN TO GRADE\n" + _member_facts(turn.member_id) +
         f"\nSafety checks flagged a possible emergency: {'yes' if turn.emergency else 'no'}."
         f"\nID card order: {turn.card_order}."

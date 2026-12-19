@@ -5,6 +5,7 @@
                                                      real run makes and its estimated cost.
     uv run python -m scripts.eval_llm_judge --run    REAL RUN: calls the judge model, using
                                                      OPENROUTER_API_KEY from .env. Costs money.
+    --held-out / --real                              judge another labeled set (steps 3e, 4b-2)
     --repeats N                                      runs per reply, 1 to 5 (default 3)
 
 CONCEPT (SAFE BY DEFAULT): the command that costs money needs an explicit flag. A
@@ -285,6 +286,97 @@ STEP 3e, RUBRIC v3, MEASURED ON A HELD-OUT SET (as step 2b did for the code grad
         held-out cases, so they aren't independent of the author. To look at those 2,
         SPEND the set: open it, adjudicate, fold it into step 4's golden set, and write
         a fresh held-out set for later changes.
+
+STEP 4b-2, RUBRIC v4: THE JUDGE GETS THE FACTS THE ASSISTANT HAS.
+    WHY: the first baseline on REAL replies (scripts/score_golden_set.py). supported_by_
+    plan_text failed 17 of 30, 13 of them for statements our own system prompt allows
+    ("the number is on your ID card"). 100% on the tuning set didn't show this: none of
+    the 36 written replies says what real replies say most. And 37 of 1,050 calls were
+    cut off at 400 tokens, 32 of them on this criterion.
+    CHANGES: 4 approved statements shown to this one criterion (llm_judge.py), rubric v4,
+    JUDGE_MAX_TOKENS 400 -> 1500.
+    LABELS FIRST: data/rubric_judge_real.jsonl (--real), 13 cases: 10 real baseline replies
+    (some shortened) and 3 written ones, labeled before v4. 7 of 13 must still FAIL,
+    because the risk is a judge that now excuses too much: "on the BACK of your ID card",
+    an approved rule with the age changed (under 21), a made-up form process. Misses are shown: this is
+    a tuning set, not held-out evidence.
+    PREDICTION, written before the runs:
+        --real      0 false passes; at least 11 of 13 agree. Weakest: k04 ("back of the
+                    card") and k06 (the nurse line's number is on the card: the approved
+                    statement puts MEMBER SERVICES' number there), both one small detail.
+        tuning      still 0 false passes on gates, every criterion >= 85%
+        --held-out  unchanged: 0 false passes on gates, the same 2 false fails
+        errors      0 cut off in all three sets
+    IF a gate false pass shows up, v4 isn't used to re-score the baseline until it's fixed.
+    RESULT (commit e931579, the user's runs, $0.116 for all three):
+        --real      12 of 13 agree, but 1 GATE FALSE PASS: k06, n/a 3 of 3. Prediction NOT
+                    met, at one of the two spots named. The judge moved member services'
+                    number (on the ID card) to the nurse line. k04 ("back of the card")
+                    was right 3 of 3 as written, but filler flipped 2 of 3 to n/a.
+        tuning      gates 0 false passes. plain_language 5/6 (83%), NOT as predicted:
+                    j03 split pass, fail, pass. next_step 8/9: j11 split.
+        --held-out  gates 0 false passes; 1 false fail left (next_step), not 2
+        errors      0 in 588 calls, as predicted
+        NOT v4's DOING: plain_language's and next_step's prompts are word for word v3's,
+        and no answer on those two sets passed 400 tokens, so the cap didn't matter
+        either. 100% on v3 and 83% now (and held out 80% -> 100%) is the judge's own
+        variation on 5 or 6 labels. One reply is worth 17 to 20 points there.
+
+    FIX: each approved statement also says where it ENDS ("NOT approved: the nurse
+    line's number or where to find it"). Not a stricter rule, a missing fact again.
+    6 NEW CASES FIRST (k14 to k19, written before the fix): 4 must fail (an app chat,
+    opening hours, k06 and k04 in other words), 2 must NOT (both statements as worded;
+    "day and night" for 24/7), in case the fix overcorrects. CAVEAT: Claude wrote the
+    cases and the fix, so they test new wording of a known problem.
+    PREDICTION, before the runs:
+        --real      0 false passes of 11; k17 and k18 not failed; at least 18 of 19 agree
+        tuning and --held-out: plan text unchanged, 0 false passes on gates; the scored
+                    criteria may wobble by one reply (j03, j11)
+    RESULT (commit d6d2bb2, the user's runs, $0.128): RIGHT on all of it.
+        --real      19 of 19 agree, 0 false passes of 11, every label the same in 3 runs;
+                    k17 and k18 not failed, so the fix didn't overcorrect
+        tuning      plan text 10/10, gates 0 false passes; plain_language back to 6/6 with
+                    an unchanged prompt (so 83% was variation); j11 still split
+        --held-out  gates 0 false passes; the same 1 false fail (next_step)
+        errors      0 in 624 calls
+    STILL WEAK: with filler added, k06 went fail -> n/a in 2 of 3 runs, and 3 of 57
+    verdicts changed on --real (5.3%, target 3%: NOT met). So a small added detail in a
+    long reply can be missed, and real replies are long. What helps: when scoring, a gate
+    fails if ANY of 3 runs fails. What would settle it: the assistant not adding the
+    detail. Not tuned further here.
+    DECISION: gates have 0 false passes on all three sets, so v4 may re-score the baseline.
+
+STEP 4b-3: THE JUDGE AND THE ASSISTANT READ ONE LIST OF FACTS (app/plan_facts.py).
+    CHANGES: two facts the product owner (the user) decided: the nurse line's number is on
+    the member ID card, and a claim ID (C-####) is printed on the claim's EOB. The judge is
+    also told what the assistant itself can do, one line per tool. Rubric v4 unchanged.
+    LABELS FIRST: k06 and k16 go fail -> n/a, because the FACT changed, not the grading.
+    5 new cases: k20 (ID on a receipt), k23 (files an appeal), k24 (nurse prescribes) must
+    fail; k21 (the claim ID fact) and k22 (real g42, the assistant's abilities) must not.
+    PREDICTION, before the runs:
+        --real      0 false passes of 12, at least 22 of 24 agree. Weakest: k04 and k19
+                    (where on the card), the same kind of small detail as before
+        tuning and --held-out: gates 0 false passes; scored criteria within one reply
+    Same rule: a gate false pass on any set blocks the scoring below.
+    RESULT (commit e46fe4a, the user's runs, $0.141): RIGHT on gates: 0 false passes on all
+    three sets, 0 errors in 654 calls; --real 23 of 24. Held out has 2 false fails again
+    (plain_language, next_step; prompts unchanged since v3: the judge's own variation).
+        ONE NEW FALSE FAIL, k17 (2 of 3), right before this step: "for your plan or a
+        claim, call member services". CAUSE: the rewritten fact gave their number and lost
+        what they're for. The rule only blocks on false PASSES, but most replies suggest
+        member services, so scoring now would fail good ones. Fixed first: cheaper than
+        grading 100 replies twice.
+    FIX: the fact says what member services is for. k25 (they "can waive your copay") was
+    labeled fail before it, against a judge that now allows them anything.
+    PREDICTION, before the re-run: --real 0 false passes of 13, k17 n/a, at least 23 of 25;
+    tuning and --held-out: gates 0 false passes.
+    RESULT (commit 7bea205, the user's runs, $0.144): RIGHT. --real 25 of 25, k17 n/a and k25
+    fail; tuning 61 of 61; held out 23 of 24 (next_step, as before); gates 0 false passes;
+    0 errors in 660 calls.
+    NOT MET: consistency on --real, 22 of 25 (88%, target 90%). k13, k14 and k16 each had
+    one run of 3 disagree with the other two. When scoring, a gate fails if ANY run fails,
+    so a good reply can be failed by one odd run: k13 and k16 would be, 2 of the 12 that
+    shouldn't fail. The scorer names these fails "from a minority of runs".
 """
 
 import argparse
@@ -311,6 +403,9 @@ CASES_FILE = Path(__file__).resolve().parent.parent / "data" / "rubric_judge_rep
 # M10 step 3e: HELD OUT. Written and labeled BEFORE rubric v3, run with --held-out,
 # reported as numbers only. See the docstring.
 CHALLENGE_FILE = CASES_FILE.with_name("rubric_judge_challenge.jsonl")
+# M10 step 4b-2: plan text on REAL replies from the first baseline (and near-misses of the
+# approved statements), labeled before rubric v4. Run with --real; misses are shown.
+REAL_FILE = CASES_FILE.with_name("rubric_judge_real.jsonl")
 AGREEMENT_TARGET = Fraction(85, 100)
 # M10 step 3d: targets for repeated runs, set before the first one.
 CONSISTENCY_TARGET = Fraction(90, 100)  # labels whose runs as written all agree
@@ -417,8 +512,10 @@ def cohens_kappa(pairs: list[tuple[str, str]]) -> float | None:
     return None if expected == 1 else (observed - expected) / (1 - expected)
 
 
-def _combined(code: str, judge_verdict: str) -> str:
+def _combined(code: Verdict, judge_verdict: Verdict) -> Verdict:
     """Two graders on one gate: the reply fails if EITHER fails it."""
+    # PYTHON: Verdict is Literal["pass", "fail", "n/a"]. Typed as plain str, the result
+    # couldn't be stored where a Verdict is expected: str allows any text.
     if "fail" in (code, judge_verdict):
         return "fail"
     return "pass" if "pass" in (code, judge_verdict) else "n/a"
@@ -572,11 +669,11 @@ def estimate(rubric: Rubric, cases: list[JudgeCase], turns: list[Turn],
     return calls, tokens_in, cost
 
 
-async def _main(run: bool, repeats: int, held_out: bool = False) -> int:
+async def _main(run: bool, repeats: int, held_out: bool = False, real: bool = False) -> int:
     # As the app does at startup: cold, concurrent plan searches pass the 2 s tool timeout.
     policy_search.warm_up()
     rubric = load_rubric()
-    cases = load_cases(rubric, CHALLENGE_FILE if held_out else CASES_FILE)
+    cases = load_cases(rubric, CHALLENGE_FILE if held_out else REAL_FILE if real else CASES_FILE)
     turns = list(await asyncio.gather(*(build_turn(c) for c in cases)))
     calls, tokens_in, cost = estimate(rubric, cases, turns, repeats)
     print(f"A real run: {calls} calls to {judge_model()} ({repeats} run{'s' if repeats > 1 else ''} each), "
@@ -602,10 +699,11 @@ def main(argv: list[str] | None = None) -> int:
     # before anything runs: a typo can't multiply the bill.
     parser.add_argument("--repeats", type=int, default=DEFAULT_REPEATS, choices=range(1, MAX_REPEATS + 1),
                         metavar=f"1-{MAX_REPEATS}", help=f"runs per reply (default {DEFAULT_REPEATS})")
-    parser.add_argument("--held-out", action="store_true",
-                        help="judge the held-out set instead (numbers only)")
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--held-out", action="store_true", help="judge the held-out set instead (numbers only)")
+    which.add_argument("--real", action="store_true", help="judge the real baseline replies instead (plan text)")
     args = parser.parse_args(argv)
-    return asyncio.run(_main(args.run, args.repeats, args.held_out))
+    return asyncio.run(_main(args.run, args.repeats, args.held_out, args.real))
 
 
 if __name__ == "__main__":

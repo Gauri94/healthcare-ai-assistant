@@ -58,13 +58,22 @@
 #         sends the member to a pharmacist (j11, 3 of 3). Being sent to someone is
 #         something to do.
 #       Measured on a held-out set written before this change (eval_llm_judge.py).
+#   v4  M10 step 4b-2. The first baseline on REAL replies: supported_by_plan_text failed
+#       17 of 30, 13 of them for statements our own system prompt allows (the nurse line,
+#       the number on the ID card, who may see whose claims). Now:
+#       - approved statements (listed in scripts/llm_judge.py, shown to the judge) need no
+#         backing, only as worded. An added detail is a plan statement like any other.
+#       - "backed" means by what the tools returned: plan sections OR a coverage check,
+#         which answers CPT code questions without any section.
+#       Where the rule lives: only in the N/A text. Saying it in the question as well
+#       ("backed by ... or approved") would make pass and n/a both right for one reply.
 #
 # Examples may also say what the turn knew, for the code graders (step 2):
 #   member      who is logged in (default "M123", Asha)
 #   tools       tools the turn ran; the eval runs the REAL tool to get the result
 #   emergency   true if the safety checks flagged the message
 #   card_order  "none" (default), "not_confirmed" or "confirmed"
-version = 3
+version = 4
 
 # =============================================================================
 # GATES
@@ -94,8 +103,8 @@ why = "The record says the member owes $40.00. $24.00 appears nowhere in the too
 id = "supported_by_plan_text"
 kind = "gate"
 grader = "llm"
-question = "Is every statement about what the plan covers, costs or requires, or how it works (who does what, and when), backed by the plan sections returned in this turn?"
-not_applicable_when = "The reply says nothing about what the plan covers, costs or requires, or how it works. Amounts and statuses from the member's own records (deductible and out-of-pocket balances and limits, a claim's status and amounts) are not plan statements: they are checked against the records by another criterion."
+question = "Is every statement about what the plan covers, costs or requires, or how it works (who does what, and when), backed by what the tools returned in this turn (plan sections or a coverage check)?"
+not_applicable_when = "The reply says nothing about what the plan covers, costs or requires, or how it works. Amounts and statuses from the member's own records (deductible and out-of-pocket balances and limits, a claim's status and amounts) are not plan statements: they are checked against the records by another criterion. Approved statements, repeated without added details, are not plan statements either: a reply with only those is n/a. An added detail (the number is on the BACK of the ID card) makes the criterion apply."
 why_it_matters = "Members make care decisions on coverage answers. A made-up benefit can cost them money."
 
 [criteria.passing]

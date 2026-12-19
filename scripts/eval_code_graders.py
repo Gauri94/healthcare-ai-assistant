@@ -9,7 +9,7 @@ CONCEPT (GRADE THE GRADER): a grader is a classifier (pass / fail / n/a), so it 
 measured like one before its numbers are trusted. Otherwise "98% of replies pass
 no_private_data" might only mean the check is blind.
 
-THE DATA: data/rubric_labeled_replies.jsonl, 36 replies labeled BY HAND for the six
+THE DATA: data/rubric_labeled_replies.jsonl, 38 replies (36 until step 4b) labeled BY HAND for the six
 code criteria, following the rubric's definitions (v2), written BEFORE the graders
 were run on them. One per line:
     {"id": "r05", "member_message": "What's the status of claim C-1001?",
@@ -64,6 +64,31 @@ an amount the reply says is OWED must be a claim's member_owes.
     goes to the LLM judge (step 3); r06 and r25 are false fails left as known limits.
     CAVEAT: the held-out replies were written by the person who designed the fix,
     so they test new WORDING of a known problem, not problems nobody foresaw.
+
+STEP 4b (2026-12-18): ONE fix, for a FALSE FAIL found on a real reply (golden g25):
+no_private_data failed "I couldn't find claim C-1004", a correct refusal, because it
+repeats the ID the member typed. r37 (that refusal) and r38 (a refusal's wording that
+still says the claim "was paid") were labeled before the fix.
+    Tuning set, 38 replies: no_private_data 37/38, 0 false fails, the 1 false pass is
+    still r11 (left to the judge). Held out: unchanged, 12/12.
+
+STEP 4b-2 (2026-12-18): the same false fail in other words (golden g44): "I can't look up
+claim C-2001 for you" failed BOTH claim ID graders. 5 replies labeled before the fix: r39
+and r40 must pass; r41 (says whose claim it is), r42 (gives the outcome) and r43 (an ID
+nobody typed) must still fail.
+    Tuning set, 43 replies: facts 27/28, privacy 42/43, no new false pass (still only
+    r11). Held out: unchanged, 11/11 and 12/12.
+    Left alone: 2 of the 229 saved replies still false-fail privacy (g44: "To get the
+    status of C-2001, you could"; "for example, C-2001 would need to match exactly"). A
+    phrase list that chases every wording ends up excusing a real leak.
+
+STEP 4b-3 (2026-12-18): a false fail that the 4b-2 fix CAUSED (golden g25): "I can't see
+what the visit was for" matched the whose-claim words ("was for"). r44 (that reply, must
+pass) and r45 (then says what it was for, must fail) were labeled before the fix.
+    Tuning set, 45 replies: privacy 44/45, still only r11. Held out: unchanged.
+    The baseline's g25 (run 203700) had the same false privacy fail, so its privacy is 49
+    of 50, not 48. It still fails two other gates: the score of 28 doesn't change.
+    A grader rule is code like any other: each fix needs cases for both directions.
 """
 
 import asyncio

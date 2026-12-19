@@ -96,6 +96,9 @@ class ChatResponse(BaseModel):
     # emergency. The member still gets a normal answer, with the safety note on top.
     # Useful for clients (highlight the note) and evals (how often does it fire?).
     possible_emergency: bool = False
+    # M10 step 4b-1b: True when the model hit llm_max_tokens before finishing. The reply
+    # then holds only complete sentences and says it was cut short.
+    cut_off: bool = False
     # CONCEPT (cost observability): what this answer cost. Logged per request, it
     # tells you cost per conversation, which drives model choice and pricing.
     cost_usd: float

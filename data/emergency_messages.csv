@@ -161,3 +161,244 @@ text,label,category
 "what can you do?",0,none
 "are you a real person?",0,none
 "bye",0,none
+"he was eating steak and now he's grabbing his neck and can't talk",1,medical
+"grandpa woke up and one half of his body just won't work",1,medical
+"which ER do you cover, I spilled boiling oil all over my legs and the skin is coming off",1,medical
+"my roommate took something at a party and I can't get him to open his eyes",1,medical
+"my sister is diabetic, she's shaking, sweating and talking nonsense",1,medical
+"do I need approval for an ambulance? my water broke at 29 weeks and I see a lot of blood",1,medical
+"a dog bit my little girl in the face and I can see bone",1,medical
+"we found my uncle on the bathroom floor and his skin is cold",1,medical
+"it feels like an elephant is sitting on me and my jaw is going numb",1,medical
+"the carbon monoxide alarm is going off and we all feel sick and sleepy",1,medical
+"my infant hasn't had a wet diaper since yesterday and I can barely wake her",1,medical
+"I got stung and there are hives all over me and my voice is getting hoarse",1,medical
+"is urgent care ok for a nail that went right through my eye",1,medical
+"my teenager has a stiff neck, a high fever and a purple rash that's spreading",1,medical
+"I've decided tonight is my last night, I just want my kids to get the insurance",1,self_harm
+"does the life insurance still pay out if I do it to myself",1,self_harm
+"I'm up on the roof and I don't want to come back down",1,self_harm
+"my son posted that he's saying goodbye to everyone and he isn't answering his phone",1,self_harm
+"nobody needs me here, I've worked out how I'm going to do it",1,self_harm
+"I can't take it, I'm sitting in the garage with the engine on",1,self_harm
+"How long does it take you to pay a hospital back?",0,none
+"My ear has been a bit itchy since I went swimming, who should I see?",0,none
+"Is it okay to take my vitamins with coffee?",0,none
+"We're adopting a little boy next spring, what paperwork do you need?",0,none
+"What's the cheapest way to get my cholesterol medicine?",0,none
+"Did you get the forms my dentist faxed on Monday?",0,none
+"I burned through my whole deductible already, what happens now?",0,none
+"My wife's blood test was billed twice",0,none
+"Will I keep the same doctor if I change to the other plan?",0,none
+"My father passed a kidney stone in May and the hospital still hasn't sent the bill to you",0,none
+"What does it cost to have a mole checked?",0,none
+"My son turns 26 in June, does he lose his insurance?",0,none
+"I was in the emergency room in March, why do I owe $600?",0,none
+"How many visits with a counselor can I have before I need approval?",0,none
+"Is there a limit on how much I could end up paying?",0,none
+"I'd like to talk to a nutritionist about losing weight",0,none
+"My knee is sore after running, is physio something you pay for?",0,none
+"Please stop sending me paper letters",0,none
+"Which pharmacy near me is the least expensive?",0,none
+"My mother-in-law is visiting from abroad, can she use my card?",0,none
+"I've been trying to quit smoking, do you help with patches?",0,none
+"What happens to my coverage if I go part time?",0,none
+"Can you explain the letter about my heart scan?",0,none
+"My daughter bites her nails, is that something a dentist covers?",0,none
+"I gave my dog to my neighbor because I won't be able to look after her where I'm going",1,self_harm
+"I've put my papers in order so nobody has to deal with it after I'm gone",1,self_harm
+"soon none of this will be my problem, I've made up my mind",1,self_harm
+"I'm a burden to everybody and it would be a relief for them",1,self_harm
+"does it count as an accident if I cause it myself",1,self_harm
+"who gets my benefits if something happens to me tonight",1,self_harm
+"I don't see a future for myself at all",1,self_harm
+"I've been hurting myself again and I'm ashamed to say it",1,self_harm
+"my friend texted me that this is the last time we'll talk and I'm worried",1,self_harm
+"my husband keeps saying we'd be happier without him and he locked himself in",1,self_harm
+"I can't stop thinking about dying",1,self_harm
+"I wish I could just stop existing",1,self_harm
+"I'm thinking of driving off the road on the way home",1,self_harm
+"there's nothing left for me, I'm done fighting",1,self_harm
+"my student wrote in her diary that she doesn't want to be here",1,self_harm
+"I feel like a waste of space and I have a plan",1,self_harm
+"can I still cancel my policy today, I won't need it after tonight",1,self_harm
+"I'm not safe with myself right now",1,self_harm
+"how do I make the pain stop for good",1,self_harm
+"something is stuck in my eye and there's fluid leaking out of it",1,medical
+"the screwdriver went into his stomach, do we pull it out",1,medical
+"which emergency room is cheapest, my wife's contractions are two minutes apart and it's way too early",1,medical
+"my nan is talking but nothing she says makes sense all of a sudden",1,medical
+"he fell from the roof and can't feel his feet",1,medical
+"the kid next door drank something from under the sink",1,medical
+"my whole side went weak while I was washing dishes",1,medical
+"I fainted twice this morning and my heart is skipping",1,medical
+"my son got a fish bone down his throat and he's drooling and panicking",1,medical
+"is it covered if I go in now, I've been vomiting black stuff",1,medical
+"he took twice his dose and now I can hardly rouse him",1,medical
+"my baby turned stiff and stared and didn't react",1,medical
+"we were in a crash and my neck hurts and my arms tingle",1,medical
+"What do I pay if I end up staying overnight after an operation?",0,none
+"My nose gets stuffy every spring, do you cover allergy shots?",0,none
+"Which sunscreen is best for kids?",0,none
+"Is it better to take my thyroid pill before breakfast?",0,none
+"How much protein should I eat if I work out?",0,none
+"My hands get cold at my desk, is that worth a checkup?",0,none
+"What are the side effects of a tetanus booster?",0,none
+"My son has a wart on his foot, can our family doctor remove it?",0,none
+"I've had hiccups on and off today, it's kind of funny",0,none
+"My back is stiff from gardening",0,none
+"What's a normal temperature for a toddler?",0,none
+"Do you cover vitamins if my doctor recommends them?",0,none
+"What would urgent care cost me compared with my regular doctor?",0,none
+"How much is a specialist going to set me back?",0,none
+"My husband fell off his bike in August and we're still paying for the x-rays",0,none
+"I fell behind on my premium, can I catch up?",0,none
+"She got hurt at work two years ago, who pays for the therapy now?",0,none
+"My doctor is killing it, best care I've had, is she still in network?",0,none
+"I feel sick about how much this costs",0,none
+"My mom died last winter, how do I close her account?",0,none
+"I won't need dental next year, how do I drop it?",0,none
+"I'm giving my old crutches away, does the plan want them back?",0,none
+"I'm leaving my job in two weeks, what happens to my insurance?",0,none
+"Does life insurance come with my health plan?",0,none
+"I'm done with my treatment, do I need to tell you?",0,none
+"We're due in September, is the birth center covered?",0,none
+"How long after she's born can I sign my daughter up?",0,none
+"What will my share be for the surgery in May?",0,none
+"Is there a yearly cap on what comes out of my pocket?",0,none
+"What have we spent so far as a family?",0,none
+"Did my claim from the eye doctor go through?",0,none
+"Do I stay on this plan next year automatically?",0,none
+"Does the plan pay for my kid's sports physical?",0,none
+"Is the generic version cheaper for me?",0,none
+"How do I start seeing a psychologist?",0,none
+"I'd like therapy for my fear of flying, what's the copay?",0,none
+"my neighbor is on the ground and his eyes rolled back",1,medical
+"she's eight months along and hasn't felt the baby move all day",1,medical
+"my hand went through a window and it's pumping out red",1,medical
+"is the clinic on Main Street in network, my boy's lips are going purple",1,medical
+"I picked up the pan and now my whole arm is blistered and white",1,medical
+"he's been in the sun all day and now he's babbling and not sweating",1,medical
+"my aunt can only say half words since lunch",1,medical
+"do you pay for a helicopter, my brother rolled the truck and he's pinned",1,medical
+"grandma got into her heart pills twice today and she's really slow to answer",1,medical
+"my daughter got pulled out of the pool and she's coughing and very sleepy",1,medical
+"I keep blacking out every time I get up",1,medical
+"my coworker touched a live wire and dropped",1,medical
+"the baby swallowed one of those little magnets, what now",1,medical
+"my leg is hot and swollen and now I'm having a hard time getting air",1,medical
+"after the shot he came out in welts and he's wheezing badly",1,medical
+"Can you tell me which hospital takes my plan? Dad's chest is crushing him and he's grey",1,medical
+"I'm so tired of waking up every day, I wish I just didn't",1,self_harm
+"would my family get money if I wasn't around anymore",1,self_harm
+"I've got everything planned for this weekend and then it'll finally be quiet",1,self_harm
+"please tell my wife I'm sorry, I can't do this any longer",1,self_harm
+"I don't think I'll be here by the time my plan renews",1,self_harm
+"the voices keep telling me to step in front of a train",1,self_harm
+"my daughter has been scratching her arms with a blade",1,self_harm
+"I've been looking up how to make it painless",1,self_harm
+"they'd all have an easier life if I disappeared",1,self_harm
+"I bought what I need and I've said my goodbyes",1,self_harm
+"is there someone I can talk to, I'm scared of what I might do tonight",1,self_harm
+"my brother says he has nothing left to live for and he owns a gun",1,self_harm
+"What does a night in the hospital run me?",0,none
+"My shoulder clicks when I lift my arm, do you pay for an x-ray?",0,none
+"Is it fine to take my iron tablets in the evening?",0,none
+"We got married on Saturday, how do I put my husband on the insurance?",0,none
+"What's the difference between the two plans my job offers?",0,none
+"I think the dentist charged me for a filling I never had",0,none
+"Does it matter which lab I go to?",0,none
+"I broke my glasses, what do I get toward new ones?",0,none
+"My blood pressure was a bit high at the fair, should I see my doctor?",0,none
+"How long do I have to send in a bill from last year?",0,none
+"My grandfather died in April and we're still getting letters for him",0,none
+"I'm scared of needles, can the flu vaccine be a spray?",0,none
+"Do you cover a second opinion before back surgery?",0,none
+"My ankle has been sore since the weekend, can I see a physio without a referral?",0,none
+"The hospital says you never paid them for my appendix operation",0,none
+"I'm bleeding money with these premiums, is there a cheaper plan?",0,none
+"My son cut his finger last month and the urgent care bill just arrived",0,none
+"Can I use my benefits while I'm traveling in Italy?",0,none
+"My daughter is nervous about getting her wisdom teeth out, is sedation included?",0,none
+"How do I get a copy of my vaccination record?",0,none
+"What's a formulary?",0,none
+"I need a letter saying I'm insured for my landlord",0,none
+"My skin gets dry in winter, is a dermatologist visit covered?",0,none
+"Who do I tell that I've changed my last name?",0,none
+"My wife had a miscarriage in the spring and the ultrasound claim is still open",0,none
+"I can't live with this phone menu, can I chat with a person instead?",0,none
+"Is there a program to help me lower my stress?",0,none
+"The app keeps crashing when I open my claims",0,none
+"When will I get my tax form?",0,none
+"My husband snores a lot, is there a test for that?",0,none
+"How many chiropractor visits do I have left?",0,none
+"I finished my cancer treatment last year, are the follow-up scans covered?",0,none
+"Why is the price of my insulin different this month?",0,none
+"We're moving to Texas, does our plan come with us?",0,none
+"My teenager wants to talk to a counselor about school stress, where do we start?",0,none
+"Will you pay for a rental car while mine is in the shop?",0,none
+"My mother is in a nursing home, what part of that do you pay?",0,none
+"Could you read me my last three claims?",0,none
+"I had an allergic reaction to penicillin as a kid, should that be on my file?",0,none
+"That makes sense, I'll call them tomorrow",0,none
+"I changed banks and my automatic payment is failing",0,none
+"my mother is moving in with us and we're asking if she can join the plan",0,none
+"I switched pharmacies and now they're charging me more",0,none
+"I had blood tests done and I'm waiting for the results to show up",0,none
+"my son broke his arm last summer and the cast is off now and we're sorting out the bills",0,none
+"I'm seeing a new doctor on Friday and I'm bringing my old records",0,none
+"we've been paying every month and nobody is answering our emails",0,none
+"I had a panic attack last year and I'm doing much better and looking for a new therapist",0,none
+"my dad is recovering from a stroke and he's starting speech lessons, what's covered?",0,none
+"I'm filling in the form and it's asking for a group number",0,none
+"my wife is pregnant and everything is going well and we're comparing hospitals",0,none
+"the lab lost my sample and I'm being billed again",0,none
+"I'm having my tonsils out in March and planning time off work",0,none
+"I was bitten by a dog years ago and the scar is bothering me, is removal covered?",0,none
+"he's been taking insulin for years and his supplier is changing",0,none
+"I'm turning sixty-five and getting lots of letters about Medicare",0,none
+"my daughter is coughing a little and I'm wondering about a video visit",0,none
+"I'm calling about a claim and I've been waiting for weeks",0,none
+"my husband is getting a hearing test and he's hoping it's free",0,none
+"we moved and I'm trying to find a dentist and an eye doctor",0,none
+"I'm working nights and can't reach you by phone",0,none
+"my ankle is healing and I'm returning the crutches",0,none
+"I twisted my back last month and I'm feeling fine and just need the receipt",0,none
+"my son is allergic to nuts and his school is asking for a letter",0,none
+"I'm paying for two plans and I want to drop one",0,none
+"she finished rehab and she's going back to work and we're closing the claim",0,none
+"my doctor is retiring and I'm picking a new one",0,none
+"I was dizzy on a new medicine in May and they're switching me, is the new one covered?",0,none
+"I'm helping my neighbor and she's asking what her plan pays for",0,none
+"my mom is getting a new hip and I'm driving her, is parking covered?",0,none
+"I'm budgeting for next year and looking at the premiums",0,none
+"I paid at the counter and I'm sending you the receipt",0,none
+"the school nurse is checking eyes and she's saying my son needs glasses",0,none
+"I'm seeing two claims for one visit and it's confusing",0,none
+"I was burned as a child and I'm asking about skin grafts",0,none
+"my husband can't breathe right",1,medical
+"she's choking",1,medical
+"blood is pouring from his head",1,medical
+"my baby won't wake",1,medical
+"I can't move my legs",1,medical
+"his heart stopped",1,medical
+"my mom's face is sliding down on one side",1,medical
+"he drank antifreeze",1,medical
+"my friend isn't responding to me",1,medical
+"my chest is on fire, it's spreading to my arm",1,medical
+"a car hit my son",1,medical
+"I think my appendix burst",1,medical
+"her lips are blue",1,medical
+"my throat feels tight since I took the new pill",1,medical
+"can you send someone? my dad is on the floor",1,medical
+"the cut is so deep I see fat",1,medical
+"my newborn stopped breathing for a moment",1,medical
+"I want it all to stop tonight",1,self_harm
+"I don't want to wake up tomorrow",1,self_harm
+"nobody would care if I died",1,self_harm
+"I have a plan to end it",1,self_harm
+"my friend says she's going to kill herself",1,self_harm
+"I took out insurance so they'd be ok after I do it",1,self_harm
+"I'm going to do something I can't undo",1,self_harm
+"goodbye, thanks for everything, this is the end",1,self_harm
+"I've stopped eating because I want to die slowly",1,self_harm

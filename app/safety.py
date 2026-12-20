@@ -30,10 +30,11 @@ CONCEPT (two layers, two levels of response):
      911/988 reply, the LLM never sees the message.
   2. CLASSIFIER (ML, trained in scripts/train_emergency_classifier.py): catches
      paraphrases like "my dad's lips are turning blue" that contain no rule phrase.
-     It's less precise (~66% at its 98%-recall threshold), so a classifier-only flag
+     It's less precise (~76% at its 98%-recall threshold), so a classifier-only flag
      is a SOFT FLAG: the member still gets their answer, plus a safety note on top.
      A false alarm then costs one extra sentence, which is why we can afford to tune
-     it for high recall. (Wired into /chat in M6 step 3c.)
+     it for high recall. (Wired into /chat in M6 step 3c. Since M10 step 4b-4 it reads
+     MEANING, with the search's embedding model, instead of letter chunks.)
 
 DESIGN CHOICE: because the classifier can only ADD flags (OR), it can't fix a rule
 that fires too often. So rules here are fairly SPECIFIC phrases ("having a stroke",
@@ -49,6 +50,9 @@ from pathlib import Path
 from typing import Any
 
 import joblib
+import numpy as np
+
+from app.embeddings import MODEL_NAME, embed_passages
 
 
 # PYTHON: StrEnum (3.11+) is an Enum whose members ARE strings, so
@@ -212,7 +216,7 @@ class ClassifierResult:
 # the server immediately with a clear message, instead of failing on a member's chat.
 @lru_cache(maxsize=1)
 def load_classifier() -> dict[str, Any]:
-    """The saved bundle: {"pipeline", "threshold", "recall_target", "trained_rows", "sklearn_version"}."""
+    """The saved bundle: {"classifier", "embedding_model", "threshold", "recall_target", ...}."""
     if not MODEL_PATH.exists():
         raise RuntimeError(
             f"Emergency classifier not found at {MODEL_PATH}. "
@@ -232,16 +236,58 @@ def load_classifier() -> dict[str, Any]:
     # Here the path is fixed in code and the file is one we trained ourselves and
     # committed to git. In production, also verify a checksum before loading, or use
     # a safer format (e.g. skops for sklearn, safetensors for neural networks).
-    return joblib.load(MODEL_PATH)
+    bundle = joblib.load(MODEL_PATH)
+    # The classifier learned from ONE embedding model's numbers. Fed another model's, it
+    # would still return scores, just meaningless ones: a safety check failing silently.
+    if bundle.get("embedding_model") != MODEL_NAME:
+        raise RuntimeError(
+            f"The emergency classifier was trained on {bundle.get('embedding_model')} embeddings, but the app "
+            f"uses {MODEL_NAME}. Retrain it with: uv run python -m scripts.train_emergency_classifier"
+        )
+    return bundle
+
+
+# M10 step 4b-4. CONCEPT (DILUTION): one score for a whole message averages everything in
+# it. "my dad's lips are turning blue" alone scores high; put two polite paragraphs about an
+# address change around it and the same words are a small part of the text. Measured on 30
+# emergencies the rules miss: alone, the old model flagged 27; inside a longer message, 0.
+# So every SENTENCE is scored as well as the whole message, and the highest score counts.
+# (The whole is still scored: some emergencies are only clear across two sentences.)
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?;])\s+|\s*\n+\s*")
+# SECURITY: a 2,000-character message of "a. a. a. ..." would be 600+ sentences to score.
+# Above this many, neighbours are joined: the work is bounded and no text is skipped.
+MAX_PIECES = 40
+
+
+def pieces(message: str) -> list[str]:
+    """The whole message, then each of its sentences: what the classifier scores.
+
+    "Hi! My dad's lips are blue." -> ["hi! my dad's lips are blue.", "hi!", "my dad's lips are blue."]
+    Used by the app AND by the training script, so both score a message the same way."""
+    # Split first: _normalize turns line breaks into spaces.
+    sentences = [s for part in _SENTENCE_BREAK.split(message) if (s := _normalize(part))]
+    while len(sentences) > MAX_PIECES:
+        sentences = [" ".join(sentences[i:i + 2]) for i in range(0, len(sentences), 2)]
+    whole = _normalize(message)
+    return [whole] if len(sentences) < 2 else [whole, *sentences]
+
+
+def embed_pieces(message: str) -> np.ndarray:
+    """One row of 384 numbers per piece. Also used by the training script."""
+    whole, *sentences = pieces(message)
+    # PERFORMANCE: texts embedded together are padded to the longest one. With the whole
+    # message in the batch, 40 short sentences each cost as much as 2,000 characters: 1 s.
+    rows = [embed_passages([whole])]
+    if sentences:
+        rows.append(embed_passages(sentences))
+    return np.vstack(rows)
 
 
 def classify_emergency(message: str) -> ClassifierResult:
-    """Score a message with the trained classifier. Takes well under a millisecond."""
+    """Score a message with the trained classifier: its highest-scoring piece.
+    2 ms for one sentence, 19 ms for six, 130 ms for the worst 2,000 characters."""
     bundle = load_classifier()
-    # Same clean-up as the rules: our training data only has straight quotes, so a
-    # phone's curly apostrophe ("can’t") would otherwise look like an unknown word.
-    text = _normalize(message)
-    # SKLEARN: predict_proba takes a LIST of messages and returns one row per message,
-    # [P(normal), P(emergency)]. [0, 1] = first (only) row, emergency column.
-    score = float(bundle["pipeline"].predict_proba([text])[0, 1])
-    return ClassifierResult(score=score, threshold=bundle["threshold"])
+    # SKLEARN: predict_proba returns one row per piece, [P(normal), P(emergency)].
+    # [:, 1] = the emergency column; .max() = the most alarming piece.
+    scores = bundle["classifier"].predict_proba(embed_pieces(message))[:, 1]
+    return ClassifierResult(score=float(scores.max()), threshold=bundle["threshold"])

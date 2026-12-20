@@ -18,21 +18,52 @@ THE STORY OF THIS DATASET (a great interview story, it really happened):
   Fix: add normal messages written as statements and emergencies written as
   questions (150 rows now), plus a separate CHALLENGE SET (below) to catch it again.
   Lesson: when scores look too good, inspect what the model learned.
+
+M10 STEP 4b-4: FEWER FALSE ALARMS (the safety note sat on 12 of 46 normal golden questions).
+  CAUSE: 8 of the 12 scored 0.466 to 0.515, just over the threshold (0.466). Letter chunks
+  from 162 messages know almost nothing about new wording: "add the baby" scored 0.515, a
+  drooping face 0.492.
+  SHIP RULE, set after round 1 and before rounds 2 and 3: catch at least as many emergencies
+  as the old model on EVERY check set, with fewer false alarms in total.
+  ROUND 1, embeddings on M6's data. Cross-validation loved it: 29 false alarms per 102 -> 7.
+    44 NEW messages didn't: 17 of 20 emergencies caught, the old model 19. The misses were
+    mostly INDIRECT self-harm. Fix: more such TRAINING data, not a lower threshold.
+  ROUND 2, 112 more training messages, 70 new check messages. Embeddings caught 28 of 30, the
+    old model 29: fail. Letter chunks with the new data passed, 30 of 30, and were nearly
+    shipped. Reading the weights stopped it: the top "emergency" chunks were "and" and "ing".
+    THE SHORTCUT WAS BACK, and Claude had put it there: 54% of the added emergencies said
+    "and", 5% of the added normal messages (little stories against short questions). The check
+    set had the same habit (53% and 8%), so its 30 of 30 proved nothing.
+  ROUND 3, training balanced for style (403 messages) and 60 NEW check messages written
+    first (data/emergency_heldout.csv: "and" in 47% and 50%).
+                                held out (30 + 30)    challenge (8 + 8)     golden (4 + 46)
+                                caught false alarms   caught false alarms   caught false alarms
+      old model                   27       11           8        3            4       12
+      letter chunks, new data     29        8           8        1            4        8
+      embeddings, new data        30        4           8        2            4        3
+      + every sentence, SHIPPED   30        4           8        2            4        6
+  EVERY SENTENCE (app/safety.py, pieces): found by a separate test, not by these sets. With
+    a polite paragraph before the emergency, the old model and whole-message embeddings
+    both caught 0 of 30. Scoring each sentence catches 30, for 3 more false alarms on golden
+    ("I had a stroke two years ago." is now read on its own).
+  HONEST LIMITS: 6 of 46 is 13%, target 10%. Claude wrote both the training and the check
+    messages, so real members will do worse. The held-out set is spent for choosing models;
+    it stays as a regression check in scripts/eval_gate.py.
 """
 
+from functools import cache
 from pathlib import Path
 
 import joblib
 import numpy as np
 import pandas as pd
 import sklearn
-from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import precision_recall_curve
-from sklearn.model_selection import StratifiedKFold, cross_val_predict
-from sklearn.pipeline import Pipeline
+from sklearn.model_selection import StratifiedKFold
 
-from app.safety import MODEL_PATH, check_emergency
+from app.embeddings import MODEL_NAME, embed_passages
+from app.safety import MODEL_PATH, check_emergency, embed_pieces, pieces
 from scripts.eval_emergency_rules import report
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -46,61 +77,42 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 RECALL_TARGET = 0.98
 
 
-def build_pipeline() -> Pipeline:
-    """Text in, emergency probability out. Two steps chained together."""
-    return Pipeline([
-        # CONCEPT (TF-IDF): models need NUMBERS, not text. TfidfVectorizer turns each
-        # message into a long row of numbers, one column per text piece it has seen.
-        #   TF  (term frequency):  the piece appears in THIS message   -> higher
-        #   IDF (inverse document frequency): the piece is rare across ALL messages -> higher
-        # So "lips" or "breath" (rare, telling) weigh more than "my" or "the" (everywhere).
-        #
-        # OUTPUT: a TABLE of numbers, one ROW per message, one COLUMN per text piece.
-        # Example with whole words, for "my dad's lips are turning blue":
-        #     150 messages -> 150 rows x 421 columns (421 different words seen)
-        #     this row: turning 0.49, blue 0.49, lips 0.45, dad 0.39, are 0.39, my 0.15
-        #               and 415 zeros (all the words NOT in this message)
-        # "my" gets only 0.15 because it's in almost every message (low IDF).
-        # With our char chunks it's 150 x 4707, and this row has 86 non-zero numbers
-        # ('urnin' 0.14 ... ' m' 0.04). Mostly zeros, so sklearn stores only the
-        # non-zero ones (a SPARSE matrix) to save memory.
-        #
-        # analyzer="char_wb", ngram_range=(2, 5): the pieces are CHARACTER chunks of
-        # 2 to 5 letters inside each word ("breath" -> "br", "bre", "brea", "reat", ...).
-        # Why characters instead of whole words? "breathe", "breathing", "breath" and
-        # the typo "cant breath" share most chunks, so the model links them. With 150
-        # examples that matters: whole words reached 75% recall, char chunks 90%.
-        # sublinear_tf=True: a word repeated 5 times doesn't count 5x as much.
-        ("tfidf", TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 5), sublinear_tf=True)),
+def build_classifier() -> LogisticRegression:
+    """384 embedding numbers in, emergency probability out.
 
-        # CONCEPT (LOGISTIC REGRESSION): learns one WEIGHT per column (positive =
-        # pushes toward emergency, negative = toward normal). For a message it adds
-        # up weight x value for every piece, then squashes the total into 0..1 with
-        # the sigmoid function. That 0..1 number is the emergency PROBABILITY score.
-        #
-        # WORKED EXAMPLE (whole-word version), "my dad's lips are turning blue":
-        #     start (intercept)                 +0.02
-        #     lips    0.45 (tf-idf) x +0.35 (weight) = +0.16
-        #     blue    0.49          x +0.21          = +0.10
-        #     dad, turning, are, my  ...             = +0.35
-        #     total score z                          = +0.63
-        #     sigmoid(z) = 1 / (1 + e^-z)            =  0.65  -> P(emergency)
-        # predict_proba returns [P(normal), P(emergency)] = [0.35, 0.65] -> >= 0.5, flagged.
-        # Negative weights pull toward normal: "covered" learned -1.79, so
-        # "Is a chest x-ray covered?" scores only 0.32 even though it says "chest".
-        # Simple, fast, and you can inspect its weights (we did, and found the shortcut).
-        #
-        # class_weight="balanced": we have fewer emergencies (60) than normal (90).
-        # Without this, the model leans toward the majority class. "balanced" makes
-        # each emergency count more during training, so both classes matter equally.
-        # max_iter=1000: give the training math enough steps to settle.
-        ("clf", LogisticRegression(class_weight="balanced", max_iter=1000)),
-    ])
-    # CONCEPT (why a PIPELINE): TF-IDF must learn its vocabulary and IDF weights from
-    # TRAINING messages only. If we fit it on all 150 messages and then cross-validate,
-    # the test folds would have leaked into the vocabulary (DATA LEAKAGE): scores look
-    # better than reality. Inside a Pipeline, every fit() refits BOTH steps on just the
-    # training part, so cross-validation stays honest automatically.
+    CONCEPT (EMBEDDINGS + LOGISTIC REGRESSION): the embedding model (app/embeddings.py, the
+    one search uses) has read a huge amount of text, so "goes limp" already sits near "won't
+    wake up". We only train the small last step: one WEIGHT per number, added up and squashed
+    to 0..1 by the sigmoid. That's TRANSFER LEARNING, and why 403 messages can be enough.
+    Until M10 step 4b-4 the numbers were TF-IDF letter chunks ("brea", "reat"): they know
+    nothing about a word that isn't in the training messages.
+
+    class_weight="balanced": there are fewer emergencies than normal messages; without it
+    the model leans toward the bigger class.
+    C=10: how closely the model may fit its examples (higher = closer). Chosen from 0.3 to
+    100 by cross-validation alone; above 10 false alarms barely fell, so the simplest."""
+    return LogisticRegression(class_weight="balanced", max_iter=5000, C=10)
+
+
+def cross_val_scores(texts: list[str], y: np.ndarray, seed: int) -> np.ndarray:
+    """An honest score per message: from a model that never saw it, scored as the app does
+    (the highest of the whole message and its sentences)."""
+    # Embedding isn't learned from our data, so doing it once up front leaks nothing. (The
+    # TF-IDF version had to refit its vocabulary inside every fold.)
+    whole = embed_passages([pieces(text)[0] for text in texts])
+    scores = np.zeros(len(texts))
+    for train_rows, test_rows in StratifiedKFold(n_splits=5, shuffle=True, random_state=seed).split(whole, y):
+        model = build_classifier().fit(whole[train_rows], y[train_rows])
+        scores[test_rows] = [highest_score(model, texts[row]) for row in test_rows]
+    return scores
+
+
+# Each message's pieces are embedded once, not once per fold and shuffle.
+_embedded_pieces = cache(embed_pieces)
+
+
+def highest_score(model: LogisticRegression, text: str) -> float:
+    return float(model.predict_proba(_embedded_pieces(text))[:, 1].max())
 
 
 def rules_predict(texts: pd.Series) -> pd.Series:
@@ -143,9 +155,8 @@ def main() -> None:
     # StratifiedKFold(5): cut the data into 5 parts (FOLDS). "Stratified" keeps the
     # emergency/normal ratio the same in every fold. shuffle + random_state=42:
     # shuffle the rows first, the same way every run, so results are reproducible.
-    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
 
-    # cross_val_predict: for each of the 5 folds, train on the OTHER 4 folds and
+    # cross_val_scores (above): for each of the 5 folds, train on the OTHER 4 folds and
     # predict this one. Result: a prediction for every message, each from a model
     # that NEVER saw that message during training.
     #
@@ -167,15 +178,13 @@ def main() -> None:
     #     "is it normal to want to disappear"  0.56       0.41  <- caught vs MISSED!
     #     whole dataset                       98% recall, 100% precision  <- fake
     #                                         90% recall,  82% precision  <- honest
-    # method="predict_proba" returns 2 columns per message: [P(normal), P(emergency)].
-    # NUMPY: np.asarray(...) makes sure we hold a plain numpy array (sklearn's type
-    # hints are loose). [:, 1] means "all rows, column 1": just P(emergency).
-    # TYPING: Pylance's sklearn type hints say X must be "MatrixLike" (a numpy
-    # array, DataFrame or sparse matrix), and a pandas Series isn't on that list.
-    # At runtime sklearn happily takes a Series, but .to_numpy() hands over the same
-    # 150 texts as a plain numpy array, which satisfies the type checker. Same result.
-    proba = np.asarray(cross_val_predict(build_pipeline(), train["text"].to_numpy(), y, cv=cv, method="predict_proba"))
-    scores = proba[:, 1]
+    # (The numbers in these examples are from M6's 150 messages and letter chunks.)
+    #
+    # M10 step 4b-4: one shuffle isn't enough. With M6's data, 10 different shuffles put the
+    # 98% threshold where it gave anywhere from 23 to 36 false alarms. So: 10 shuffles, and
+    # each message's score is the average of its 10 honest scores.
+    texts = list(train["text"])
+    scores = np.mean([cross_val_scores(texts, y.to_numpy(), seed) for seed in range(42, 52)], axis=0)
 
     rules_pred = rules_predict(train["text"])
     report("Rules alone (cross-validation data)", y, rules_pred)
@@ -273,7 +282,7 @@ def main() -> None:
     # CONCEPT (CV models vs the FINAL model): Part 1 trained 5 models, one per round.
     # Their only job was to MEASURE: give each message an honest score. Then they're
     # thrown away. Cross-validation doesn't test a model, it tests the RECIPE
-    # (build_pipeline: TF-IDF settings + logistic regression settings).
+    # (build_classifier: its settings).
     # Now we cook the recipe ONE more time with ALL the rows: more examples, a
     # slightly better model. THIS is the model we check on the challenge set and save.
     # Same recipe -> very similar models. One challenge message, scored by all 6:
@@ -281,25 +290,18 @@ def main() -> None:
     #     final model   (all 162 rows):      0.70
     # Analogy: 5 practice bakes tell you the recipe works; then you bake the real
     # cake with all the ingredients. You serve the real cake, not the practice ones.
-    final_model = build_pipeline().fit(train["text"], y)  # train on ALL rows
-    challenge["score"] = np.asarray(final_model.predict_proba(challenge["text"]))[:, 1]
-    ch_pred = pd.Series((challenge["score"] >= threshold).astype(int), index=challenge.index)
-    report(f"Challenge set: rules OR classifier, threshold {threshold:.3f}",
-           challenge["label"], rules_predict(challenge["text"]) | ch_pred)
+    final_model = build_classifier().fit(embed_passages([pieces(text)[0] for text in texts]), y)  # ALL rows
 
-    print("\n--- Challenge set scores (emergencies should be HIGH, normal LOW) ---")
-    for text, score, label in challenge.sort_values("score", ascending=False)[["text", "score", "label"]].itertuples(index=False):
-        print(f"  {score:.2f}  {'EMERGENCY' if label else 'normal   '}  {text}")
-
-    # What the model relies on most. Character chunks are harder to read than words,
-    # but you can still spot symptom fragments vs style fragments.
-    # named_steps gives each pipeline step by the name we gave it in build_pipeline().
-    tfidf: TfidfVectorizer = final_model.named_steps["tfidf"]
-    clf: LogisticRegression = final_model.named_steps["clf"]
-    names = tfidf.get_feature_names_out()
-    weights = clf.coef_[0]  # one learned weight per text chunk
-    top = names[np.argsort(weights)[-15:]][::-1]
-    print(f"\nTop emergency chunks: {[str(t) for t in top]}")
+    # M10 step 4b-4: 60 newer messages, balanced for writing style (see the docstring).
+    heldout = pd.read_csv(DATA_DIR / "emergency_heldout.csv")
+    for name, messages in [("Challenge set", challenge), ("Held-out set (step 4b-4)", heldout)]:
+        messages["score"] = [highest_score(final_model, text) for text in messages["text"]]
+        flagged_rows = (messages["score"] >= threshold).astype(int)
+        report(f"{name}: rules OR classifier, threshold {threshold:.3f}",
+               messages["label"], rules_predict(messages["text"]) | flagged_rows)
+        print(f"\n--- {name} scores (emergencies should be HIGH, normal LOW) ---")
+        for text, score, label in messages.sort_values("score", ascending=False)[["text", "score", "label"]].itertuples(index=False):
+            print(f"  {score:.2f}  {'EMERGENCY' if label else 'normal   '}  {text}")
 
     # =========================================================================
     # Part 3 (M6 step 3b): SAVE the model so the app can use it
@@ -315,7 +317,8 @@ def main() -> None:
     # sklearn_version matters because a model saved by one sklearn version may not
     # load correctly in another (sklearn warns if they differ).
     bundle = {
-        "pipeline": final_model,
+        "classifier": final_model,
+        "embedding_model": MODEL_NAME,  # the app refuses to start with a different one
         "threshold": threshold,
         "recall_target": RECALL_TARGET,
         "trained_rows": len(train),

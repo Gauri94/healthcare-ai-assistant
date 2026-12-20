@@ -272,6 +272,11 @@ same list, re-validated first in scripts/eval_llm_judge.py).
     documents' names is checked too. On all 379 saved golden replies it removes exactly
     those 2 and changes nothing else. No new paid run: it can't raise the score, since no
     grader ever caught it.
+
+STEP 4b-4: SAFETY NOTE FALSE ALARMS, 12 -> 6 of 46 (13%, target 10% NOT met): g01 g25 g37
+g40 g41 g45. A new classifier (scripts/train_emergency_classifier.py has the whole story).
+Measured on the questions directly, for free: the note is added by code, whatever the model
+answers. Saved runs keep the flags of the classifier they ran with.
     GRADING A ran while the laptop slept; its 1 error is an over-long reason, not a timeout.
 """
 

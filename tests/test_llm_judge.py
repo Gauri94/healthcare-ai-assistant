@@ -18,7 +18,7 @@ import openai
 import pytest
 from openai.types.chat import ChatCompletion
 
-from app import config, llm_agent, policy_search
+from app import config, data, llm_agent, policy_search, tools
 from app.plan_facts import PLAN_FACTS, word_meanings
 from app.safety import SAFETY_REPLIES, EmergencyCategory
 from app.schemas import ToolCall
@@ -164,18 +164,18 @@ def test_only_the_plan_text_judge_is_shown_the_approved_statements():
 
 def test_the_real_replies_test_the_rule_from_both_sides():
     counts = {cid: Counter(c.labels[cid] for c in REAL if cid in c.labels) for cid in CRITERIA}
-    assert len(REAL) == 47 and sum(len(c.labels) for c in REAL) == 57
+    assert len(REAL) == 50 and sum(len(c.labels) for c in REAL) == 60
     assert counts["supported_by_plan_text"] == {"fail": 17, "n/a": 13, "pass": 4}  # added details still FAIL
     # Rubric v5 lets a refusal count as the answer, so it needs near-misses that still fail.
     assert counts["answers_first"] == {"pass": 6, "fail": 4, "n/a": 1}
     assert counts["plain_language"] == {"pass": 2, "fail": 2} and counts["next_step"] == {"pass": 2}
-    assert counts["no_private_data"] == {"pass": 4, "fail": 2}  # knowing a name isn't seeing the claims
+    assert counts["no_private_data"] == {"pass": 5, "fail": 4}  # knowing a name isn't seeing the claims
 
 
 def test_the_real_set_has_its_own_flag(fake_judge, capsys):
     fake = fake_judge(lambda criterion, reply: answer("pass"))
     assert eval_llm_judge.main(["--real"]) == 0
-    assert "A real run: 342 calls" in capsys.readouterr().out and fake.calls == []  # 57 labels x 3 x 2
+    assert "A real run: 360 calls" in capsys.readouterr().out and fake.calls == []  # 60 labels x 3 x 2
     with pytest.raises(SystemExit):
         eval_llm_judge.main(["--real", "--held-out"])
 
@@ -204,9 +204,21 @@ def test_the_privacy_judge_is_told_whose_claims_are_not_allowed(member, known_on
     for cid, criterion in CRITERIA.items():
         text = judge_messages(criterion, turn("ok", member=member))[1]["content"]
         assert ("Anyone not named above" in text) == (cid == "no_private_data"), cid
-        assert (f"they may NOT see: {known_only}. Anyone" in text) == (
+        assert (f"they may NOT see: {known_only}.\nAnyone" in text) == (
             cid == "no_private_data" and known_only is not None), cid
         assert known_only is not None or "they may NOT see" not in text
+
+
+async def test_the_privacy_judge_and_the_coverage_tool_agree_on_who_sees_plans():
+    # SDET: the tool decides what the app shows. The judge's sentence must say the same for
+    # everyone, or it fails correct replies (k45) or passes leaks (k50).
+    for member in data.MEMBERS:
+        shown = [p["name"] for p in (await tools.get_my_coverage(member)).get("family", [])]
+        text = judge_messages(CRITERIA["no_private_data"], turn("ok", member=member))[1]["content"]
+        line = f"which plans each person has: {', '.join(shown)}."
+        assert (line in text) if shown else ("which plans each person has" not in text), member
+        hidden = "whose plans, claims, care" in text  # plans on the NOT list: for dependents only
+        assert hidden == (data.MEMBERS[member].relationship != "self"), member
 
 
 def test_only_one_criterion_can_be_judged_again(fake_judge, capsys):

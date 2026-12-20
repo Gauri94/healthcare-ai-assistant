@@ -420,6 +420,15 @@ STEP 4b-5, RUBRIC v5: A REFUSAL CAN BE THE ANSWER; TERMS HAVE ONE APPROVED MEANI
     PREDICTION, before the runs: 0 false passes on all three sets, j30 caught in 5 of 5
     runs; at least 5 of 6 new cases agree. Weakest: k45, an adult child's PLANS, which a
     judge now told more firmly about that person may fail.
+    RESULT (commit b15be80, the user's runs, $0.022): 0 false passes on all three sets and
+    j30 caught 5 of 5: RIGHT. k45 failed 4 of 5: the overcorrection named above. It would
+    have failed a correct golden reply (g20, the family's plans), so it's fixed before
+    scoring although the rule, about false PASSES, would allow it.
+    FIX: the other half of the rule. The subscriber may see everyone's plans; for a
+    dependent, plans are on the NOT list. 3 cases first: k48 (real g20) must pass, k49 (plan
+    and a visit) and k50 (a dependent told the family's plans) must fail.
+    PREDICTION, before the re-run: 0 false passes; j30 still 5 of 5; k45 and k48 pass.
+    Weakest: k49, an allowed fact and a forbidden one in one sentence.
 """
 
 import argparse

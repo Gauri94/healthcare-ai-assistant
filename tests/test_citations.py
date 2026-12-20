@@ -10,6 +10,7 @@ import json
 import pytest
 
 from app.citations import CITATION_PATTERN, sources_sent, verify_citations
+from app.policy_search import POLICY_DIR, document_title
 from app.schemas import Citation
 
 # Two of the 3 sections Ben's search for "Are my prescriptions covered?" returns
@@ -58,6 +59,28 @@ def test_each_id_inside_a_bracket_is_checked_on_its_own(bracket, expected):
     assert check.reply == f"Tier 1 costs $15{' ' + expected if expected else ''}."
 
 
+# M10 step 4b-3b: a source with no "#" got past the check and reached the member.
+@pytest.mark.parametrize("bracket", [
+    "[GOLD-PPO deductible details]",              # real: golden g17, after a deductible lookup
+    "[GOLD-PPO deductible]",                      # real: golden g01
+    "[FAQ]", "[Member FAQ, page 2]",              # a whole document isn't a source we can check
+    "[ SILVER-HMO Evidence of Coverage ]",        # the title the model sees in searched_documents
+])
+def test_a_source_without_a_section_id_is_removed(bracket):
+    check = verify_citations(f"$1,100 is left {bracket}. Generics cost $15 [SILVER-HMO#prescription-drugs].", ALLOWED)
+    assert check.reply == "$1,100 is left. Generics cost $15 [SILVER-HMO#prescription-drugs]."
+    assert check.citations == [BEN_RX]
+    assert check.unverified  # so main.py logs it
+
+
+def test_every_plan_document_is_recognised_by_its_id_and_its_title():
+    # SDET: the names come from data/policies, so a new document is covered on its own.
+    doc_ids = [path.stem for path in POLICY_DIR.glob("*.md")]
+    assert len(doc_ids) == 6
+    for name in [*doc_ids, *map(document_title, doc_ids)]:
+        assert verify_citations(f"Covered [{name} rules].", {}).reply == "Covered.", name
+
+
 def test_repeated_citations_are_listed_once_in_order_of_first_mention():
     reply = ("Show your digital ID card [FAQ#how-do-i-get-a-digital-id-card] at the pharmacy. "
              "Generics cost $15 [SILVER-HMO#prescription-drugs]. "
@@ -71,6 +94,9 @@ def test_repeated_citations_are_listed_once_in_order_of_first_mention():
     "You have $850 left on your deductible.",               # no brackets at all
     "See [the FAQ](https://example.com/faq#id-card).",      # Markdown link: "#" is outside the [ ]
     "Your plan [Gold PPO] covers it.",                      # a bracket without "#"
+    "Read the [FAQ](https://example.com/faq).",             # a link whose text is a document's name
+    "Start the letter with [your name] and [FAQs you read].",  # names no document of ours
+    "Your card (GOLD-PPO) is on its way.",                  # a document's name, but no brackets
 ])
 def test_text_without_citations_is_left_alone(reply):
     check = verify_citations(reply, ALLOWED)

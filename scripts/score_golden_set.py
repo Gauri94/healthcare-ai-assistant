@@ -248,6 +248,31 @@ same list, re-validated first in scripts/eval_llm_judge.py).
     WATCH: the new facts could be repeated where nobody asked (the `short` and
     `answers_first` rates), or "say you don't have it" could replace a search (`cites`
     and `tools` must stay at 100%).
+    RESULT ($0.436 for both; 1 judge error in 2,100 calls, 0 ungraded):
+        A. judged-20261218T222136.jsonl: 39 of 50 (95% interval 65% to 87%)   in range
+        B. judged-20261218T225040.jsonl: 41 of 50 (82%, 69% to 90%)           in range
+    SO: 34 -> 39 is the GRADING (the same replies). The assistant's own gain is 39 -> 41:
+    6 replies fixed, 4 newly failing, one run each. That is NOT evidence the assistant got
+    better overall.
+        What was aimed at did move: g15 g25 g26 g27 (claim ID) and g40 now pass; g44 went
+        from 3 of 3 runs failing to 1. NOT fixed: g41, and g38 has the same "back of the
+        card". The new fails g05 g10 g17 are on topics this step didn't touch.
+        WATCH items held: tools and cites 100%, short 48 of 50, answers_first 37 of 46.
+        Medical advice, privacy, facts and `never`: 100%. next_step 36 of 39, met.
+    WHAT IS LEFT IN B (9, all plan text):
+        2  "on the BACK of the card", against the prompt's own rule: g38 g41
+        4  g05 (member services finds a therapist), g12 (what an EOB or the provider can
+           do), g17 (explains the family limit), g28 (tells a dependent to look up the
+           mother's claims, which they may not see: wrong, not just unbacked)
+        3  failed in 1 of 3 runs: g10 g43 g44
+    FOUND BY READING, not scored: g17 cites "[GOLD-PPO deductible details]", a source that
+    doesn't exist. app/citations.py only checks brackets containing "#", so it reached the
+    member. 2 of the 200 replies in the four full runs (also g01, "[GOLD-PPO deductible]").
+    FIXED in step 4b-3b, in code, not in the prompt: a bracket that starts with one of our
+    documents' names is checked too. On all 379 saved golden replies it removes exactly
+    those 2 and changes nothing else. No new paid run: it can't raise the score, since no
+    grader ever caught it.
+    GRADING A ran while the laptop slept; its 1 error is an over-long reason, not a timeout.
 """
 
 import argparse

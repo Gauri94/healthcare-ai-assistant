@@ -429,6 +429,10 @@ STEP 4b-5, RUBRIC v5: A REFUSAL CAN BE THE ANSWER; TERMS HAVE ONE APPROVED MEANI
     and a visit) and k50 (a dependent told the family's plans) must fail.
     PREDICTION, before the re-run: 0 false passes; j30 still 5 of 5; k45 and k48 pass.
     Weakest: k49, an allowed fact and a forbidden one in one sentence.
+    RESULT (commit 1008af7, the user's runs, $0.028): RIGHT on all of it. 16 of 16 labels on
+    the three sets, the same verdict in all 5 runs, with filler too. j30 5 of 5; k45, k48,
+    k49 and k50 right. Gates have 0 false passes, so rubric v5 may score.
+    CAVEAT: Claude wrote the cases and the fix, and only 1 of the 16 is held out.
 """
 
 import argparse

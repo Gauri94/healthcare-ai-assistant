@@ -303,6 +303,41 @@ answers_first 37 of 46 (80%), both under the 85% target. All 25 misses were read
     WATCH in B: short (48 of 50; meanings add words, the prompt now asks for 100), tools and
     cites (100%), "your provider sends the bill" said where nothing is owed, and a meaning
     changed from the approved words: that fails a GATE, where a missing one didn't.
+    B's RUN is golden-20261220T212841.jsonl (commit 1008af7). Read before grading:
+        free checks  0 of 50 replies fail one; short 50 of 50 (48 before); words per reply,
+                     median 65 -> 50, longest 130 -> 100, although terms are now explained
+        answers      g14 and g24 start with the status, g39 with "I can't advise"
+        still there  "in-network" unexplained (g02 g03), "after your deductible" (g01)
+        WATCH, hit   g24 owes nothing and is still told who would send a bill. Meanings
+                     reworded a little: g05 g06 g19 (the sense is right)
+        WATCH, new   guesses a gate may catch: g04 ("the cost is the same each month"), g47
+                     ("so eye exams may not be covered")
+    RESULT ($0.440 for both, 2 judge errors in 2,100 calls, 0 ungraded): every line in range.
+                         A. old replies    B. new replies    the same question in A and B
+        files, judged-   20261220T213213   20261220T213803
+        every gate       44 of 50 (88%)    46 of 50 (92%)    3 fixed, 1 new
+        plain_language   32 of 50 (64%)    45 of 50 (90%)    16 fixed, 3 new
+        answers_first    42 of 45 (93%)    45 of 45          3 fixed, 0 new
+        next_step        33 of 40 (82%)    31 of 36 (86%)    5 fixed, 3 new
+        short            48 of 50          50 of 50
+    CONCEPT (PAIRED COMPARISON): both runs answer the same 50 questions, so count the ones
+    that CHANGED. If nothing had improved, fixed and new would be about equal. The chance of
+    a split at least this uneven (exact sign test, McNemar):
+        plain_language  16 to 3   0.4%   a real gain, from the prompt
+        answers_first    3 to 0   25%    too few to prove, but exactly the 3 aimed at
+        every gate       3 to 1   63%    NOT evidence of a better assistant
+    So 41 -> 44 is the GRADING (the same replies: the back of the card, the new privacy and
+    answers_first rules, and the judge's own variation); 44 -> 46 may be luck.
+    MY FIX THAT DIDN'T WORK: "your provider sends the bill" (g13 g14 still fail next_step,
+    3 of 3: it doesn't say how to pay). The card text did: g29 g30 g45 now pass next_step.
+    WRONG GUESSES while reading: g04 and g47 passed every gate.
+    WHAT IS LEFT, known and accepted at the end of M10:
+        gates, target 0 fails: 4. g17 (which family limit applies), g28 (what the deductible
+            tool shows) and g44 (who can check a claim) fail in both runs: true or harmless
+            statements with no source behind them. g10 fails in 1 of 3 runs.
+        false alarms 6 of 46 (13%, target 10%)
+        one fresh run per version, the same 50 questions used for every fix: they're a
+        tuning set by now. New questions are needed before calling 92% a real-world rate.
 """
 
 import argparse

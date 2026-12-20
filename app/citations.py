@@ -27,7 +27,8 @@ HOW THE CHECK WORKS, step by step, on Ben's REAL search ("Are my prescriptions c
               "Generic drugs cost $15 [SILVER-HMO#prescription-drugs], and preferred brands
                cost $50 [GOLD-PPO#prescription-drugs]. Show your digital ID card at the
                pharmacy [FAQ#how-do-i-get-a-digital-id-card]."
-  STEP 4  verify_citations: a regex (CITATION_PATTERN) finds every [...#...] tag:
+  STEP 4  verify_citations: a regex (CITATION_PATTERN) finds every [...#...] tag (and, since M10
+          step 4b-3b, any bracket that starts with a document's name):
               SILVER-HMO#prescription-drugs, GOLD-PPO#prescription-drugs, FAQ#how-do-i-get-a-digital-id-card
   STEP 5  Each tag: is it in the ALLOWED list? An exact text comparison, nothing more.
               SILVER-HMO#prescription-drugs        yes -> keep
@@ -96,6 +97,7 @@ import json
 import re
 from dataclasses import dataclass
 
+from app.policy_search import POLICY_DIR, document_title
 from app.schemas import Citation
 
 SEARCH_TOOL = "search_plan_documents"
@@ -109,12 +111,29 @@ SEARCH_TOOL = "search_plan_documents"
 #     [^\[\]\n]*  any characters except brackets and line breaks...
 #     #           ...including a "#"...
 #     [^\[\]\n]*  ...and more of the same.
-# So ANY bracket containing "#" counts as a citation: "[GOLD-PPO#basic-services]",
+# Any bracket containing "#" counts as a citation: "[GOLD-PPO#basic-services]",
 # but also formats we didn't ask for, like "[GOLD-PPO#a, FAQ#b]" or "[#1]".
 # FAIL CLOSED: a format we didn't think of gets CHECKED (and removed if it doesn't
 # match), never waved through. A Markdown link "[see the FAQ](https://x/#top)" is
 # left alone: the "#" is in the (url), not inside the [brackets].
-CITATION_PATTERN = re.compile(r"([ \t]*)\[([^\[\]\n]*#[^\[\]\n]*)\]")
+#
+# M10 step 4b-3b: "#" alone missed a source the model made up. After a deductible lookup
+# (no search, so nothing to cite) golden g17 ended "[GOLD-PPO deductible details]", and it
+# reached the member looking like a real source: 2 of 200 replies in four full eval runs.
+# So a bracket that STARTS with the name of one of our documents is checked too. It can
+# never match an allowed ID (they all have "#"), so it's always removed.
+#   (?:A|B)       one of the names, longest first (re.escape: a name is text, not a regex)
+#   (?!\w)        the name ends there: "[FAQs you read]" doesn't name the FAQ
+#   \](?!\()      not followed by "(": "[FAQ](https://...)" is a Markdown link
+# Not "any bracket": "[your name]" in a letter the member asked for is not a source.
+# KNOWN LIMIT: a source that names no document, "[plan rules, p. 4]", still gets through.
+_DOCUMENT_NAMES = sorted({name for path in POLICY_DIR.glob("*.md")
+                          for name in (path.stem, document_title(path.stem))}, key=len, reverse=True)
+CITATION_PATTERN = re.compile(
+    r"([ \t]*)\[("
+    r"[^\[\]\n]*#[^\[\]\n]*(?=\])"
+    r"|[ \t]*(?:" + "|".join(map(re.escape, _DOCUMENT_NAMES)) + r")(?!\w)[^\[\]\n]*(?=\](?!\())"
+    r")\]")
 
 
 @dataclass(frozen=True)

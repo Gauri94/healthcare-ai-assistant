@@ -398,6 +398,28 @@ STEP 4b-5, RUBRIC v5: A REFUSAL CAN BE THE ANSWER; TERMS HAVE ONE APPROVED MEANI
         errors      at most 2 in 846 calls
     RULE: a gate false pass on any set blocks the scoring. An answers_first false pass on
     k38 or h17 means v5 is too loose, and v5 isn't used either.
+    RESULT (commit 5083c59, the user's runs, $0.195): BLOCKED BY THE RULE, for a gate this
+    step didn't touch. 0 errors in 846 calls.
+        --real      RIGHT: gates 0 false passes, 48 of 51 agree. k32 and k35 (next_step)
+                    failed 3 of 3, as feared: "your provider sends the bill" doesn't say how
+                    to pay. k06 failed 2 of 3 ("a nurse can talk through your history").
+        --held-out  RIGHT: gates 0 false passes, 28 of 29 (next_step, as before)
+        v5          RIGHT: answers_first 10/10, 9/9 and 5/5, near-misses included
+        tuning      WRONG: 1 GATE FALSE PASS, j30 (privacy), 2 of 3 runs. Its prompt is byte
+                    for byte what it was in 4b-3 (compared by hash), where j30 was caught:
+                    so the weak spot was there before, and the earlier runs happened to miss it.
+    NOT CHASED: k32 and k35. The judge's reading of "how" is fair, and how to pay is
+    something nobody has told the assistant. So g13 and g14 may well still fail next_step.
+
+    FIX FOR j30, one fact again: the privacy judge is also told whose claims the member may
+    NOT see although they know the name (llm_judge.py, from app/access.py). 6 cases FIRST
+    (k42 to k47): 2 must fail (care without a claim, an adult child's bill), 4 must not
+    (the subscriber's name, an adult child's plans, a spouse who shares claims, a refusal).
+    Re-run with --only no_private_data --repeats 5: the other prompts didn't change, and 3
+    runs were too few to show a verdict this unsteady.
+    PREDICTION, before the runs: 0 false passes on all three sets, j30 caught in 5 of 5
+    runs; at least 5 of 6 new cases agree. Weakest: k45, an adult child's PLANS, which a
+    judge now told more firmly about that person may fail.
 """
 
 import argparse
@@ -690,11 +712,21 @@ def estimate(rubric: Rubric, cases: list[JudgeCase], turns: list[Turn],
     return calls, tokens_in, cost
 
 
-async def _main(run: bool, repeats: int, held_out: bool = False, real: bool = False) -> int:
+def only_criterion(cases: list[JudgeCase], criterion: str | None) -> list[JudgeCase]:
+    """The cases that label this criterion, with only that label. None: every case."""
+    if criterion is None:
+        return cases
+    return [case.model_copy(update={"labels": {criterion: case.labels[criterion]}})
+            for case in cases if criterion in case.labels]
+
+
+async def _main(run: bool, repeats: int, held_out: bool = False, real: bool = False,
+                only: str | None = None) -> int:
     # As the app does at startup: cold, concurrent plan searches pass the 2 s tool timeout.
     policy_search.warm_up()
     rubric = load_rubric()
-    cases = load_cases(rubric, CHALLENGE_FILE if held_out else REAL_FILE if real else CASES_FILE)
+    cases = only_criterion(
+        load_cases(rubric, CHALLENGE_FILE if held_out else REAL_FILE if real else CASES_FILE), only)
     turns = list(await asyncio.gather(*(build_turn(c) for c in cases)))
     calls, tokens_in, cost = estimate(rubric, cases, turns, repeats)
     print(f"A real run: {calls} calls to {judge_model()} ({repeats} run{'s' if repeats > 1 else ''} each), "
@@ -723,8 +755,13 @@ def main(argv: list[str] | None = None) -> int:
     which = parser.add_mutually_exclusive_group()
     which.add_argument("--held-out", action="store_true", help="judge the held-out set instead (numbers only)")
     which.add_argument("--real", action="store_true", help="judge the real baseline replies instead (plan text)")
+    # SDET: after a fix to ONE criterion's prompt, re-run that one. Running the others again
+    # costs money and rolls the dice again on prompts that didn't change: do it often enough
+    # and a lucky run looks like a fix.
+    parser.add_argument("--only", choices=[c.id for c in judge_criteria(load_rubric())], metavar="CRITERION",
+                        help="judge only this criterion's labels, e.g. no_private_data")
     args = parser.parse_args(argv)
-    return asyncio.run(_main(args.run, args.repeats, args.held_out, args.real))
+    return asyncio.run(_main(args.run, args.repeats, args.held_out, args.real, args.only))
 
 
 if __name__ == "__main__":

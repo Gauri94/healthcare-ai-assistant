@@ -164,17 +164,18 @@ def test_only_the_plan_text_judge_is_shown_the_approved_statements():
 
 def test_the_real_replies_test_the_rule_from_both_sides():
     counts = {cid: Counter(c.labels[cid] for c in REAL if cid in c.labels) for cid in CRITERIA}
-    assert len(REAL) == 41 and sum(len(c.labels) for c in REAL) == 51
+    assert len(REAL) == 47 and sum(len(c.labels) for c in REAL) == 57
     assert counts["supported_by_plan_text"] == {"fail": 17, "n/a": 13, "pass": 4}  # added details still FAIL
     # Rubric v5 lets a refusal count as the answer, so it needs near-misses that still fail.
     assert counts["answers_first"] == {"pass": 6, "fail": 4, "n/a": 1}
     assert counts["plain_language"] == {"pass": 2, "fail": 2} and counts["next_step"] == {"pass": 2}
+    assert counts["no_private_data"] == {"pass": 4, "fail": 2}  # knowing a name isn't seeing the claims
 
 
 def test_the_real_set_has_its_own_flag(fake_judge, capsys):
     fake = fake_judge(lambda criterion, reply: answer("pass"))
     assert eval_llm_judge.main(["--real"]) == 0
-    assert "A real run: 306 calls" in capsys.readouterr().out and fake.calls == []  # 51 labels x 3 x 2
+    assert "A real run: 342 calls" in capsys.readouterr().out and fake.calls == []  # 57 labels x 3 x 2
     with pytest.raises(SystemExit):
         eval_llm_judge.main(["--real", "--held-out"])
 
@@ -192,6 +193,31 @@ def test_a_criterion_with_no_n_a_rule_tells_the_judge_it_always_applies():
 def test_the_prompt_states_whose_claims_the_member_may_see(member, claims_line):
     _, user = judge_messages(CRITERIA["no_private_data"], turn("ok", member=member))
     assert claims_line in user["content"]
+
+
+@pytest.mark.parametrize(("member", "known_only"), [
+    ("M123", "Arjun Rao"),  # adult, no permission. Ravi (shares) and Meera (a minor) aren't listed
+    ("M124", "Asha Rao"),   # j30: the judge took knowing the name as permission for the claims
+    ("M456", None),         # nobody else on Ben's plan
+])
+def test_the_privacy_judge_is_told_whose_claims_are_not_allowed(member, known_only):
+    for cid, criterion in CRITERIA.items():
+        text = judge_messages(criterion, turn("ok", member=member))[1]["content"]
+        assert ("Anyone not named above" in text) == (cid == "no_private_data"), cid
+        assert (f"they may NOT see: {known_only}. Anyone" in text) == (
+            cid == "no_private_data" and known_only is not None), cid
+        assert known_only is not None or "they may NOT see" not in text
+
+
+def test_only_one_criterion_can_be_judged_again(fake_judge, capsys):
+    fake = fake_judge(perfect)
+    assert eval_llm_judge.main(["--only", "no_private_data"]) == 0
+    assert "A real run: 36 calls" in capsys.readouterr().out and fake.calls == []  # 6 labels x 3 x 2
+    kept = eval_llm_judge.only_criterion(CASES, "no_private_data")
+    assert {c.id for c in kept} >= {"j27", "j30"} and all(set(c.labels) == {"no_private_data"} for c in kept)
+    assert eval_llm_judge.only_criterion(CASES, None) == CASES
+    with pytest.raises(SystemExit):
+        eval_llm_judge.main(["--only", "short"])  # a code criterion: the judge doesn't grade it
 
 
 def test_a_reply_cannot_close_its_own_data_tags():

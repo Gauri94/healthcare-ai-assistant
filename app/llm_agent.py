@@ -35,7 +35,7 @@ from app.audit import log_event
 from app.budget import tracker
 from app.citations import sources_sent, verify_citations
 from app.config import get_settings
-from app.plan_facts import as_prompt_lines
+from app.plan_facts import as_prompt_lines, word_meanings
 from app.schemas import Citation, PendingAction, ToolCall
 from app.tool_specs import READ_ONLY_TOOL_SPECS, WRITE_TOOLS, parse_tool_call, run_llm_tool_call
 from app.tools import ToolError, run_tool
@@ -119,7 +119,7 @@ you don't see that plan among their plan documents. Don't say they have no cover
 - Plan facts you may state without a tool, as written:
 """ + as_prompt_lines() + """
   Don't add details to these facts. If the member asks for one, such as opening hours or \
-where on the card a number is, say you don't have it.
+when a bill will come, say you don't have it.
 - If a claim isn't found, don't guess why. You may explain who can see whose claims, from \
 the plan facts. Say "the subscriber", not "you": the member may be a dependent.
 - You do not give medical advice. For symptoms or treatment questions, suggest the \
@@ -135,8 +135,16 @@ names before anyone sees them.
 [EMAIL], [SSN], [PAYMENT_CARD], [MEMBER_ID], [DATE_OF_BIRTH] or [ADDRESS]. You don't need \
 them: the tools already know who the member is. Don't ask for them again. To refer to one, \
 describe it ("the person you mentioned"), don't write the label.
-- Reply in short, plain language a non-expert understands. Use dollar amounts from \
-the tools exactly as given.
+- How to write every reply:
+  - The first sentence is the answer: yes or no, the amount, or the status. Nothing comes \
+before it, not "Here are the claims" and not what the claim was for. If it's something you \
+can't do or can't advise on, the first sentence says that.
+  - When a claim shows the member owes something, say who sends the bill (see the plan facts).
+  - Use everyday words: "you pay $X per visit", not "a $X copay". When you do use one of \
+these terms, and the member didn't, put its meaning in parentheses the first time, as written \
+here: """ + word_meanings() + """.
+  - At most 100 words: answer what was asked, and leave out what wasn't.
+  - Use dollar amounts from the tools exactly as given.
 """
 
 

@@ -10,6 +10,7 @@ import pytest
 from app import actions, graph_agent, llm_agent
 from app.tool_specs import READ_ONLY_TOOL_SPECS, TOOL_SPECS
 from app.tools import ToolError
+from scripts.rubric import load_rubric
 from tests.conftest import text_reply, tool_reply
 
 ASHA, RAVI, BEN = "M123", "M124", "M456"
@@ -33,8 +34,12 @@ async def test_the_turn_pauses_with_a_summary_written_by_code(fake_llm):
     assert result.pending_action is not None
     assert result.pending_action.summary == (
         "Order a replacement medical ID card (GOLD-PPO) for Meera Rao, mailed to the address on file.")
-    assert result.reply == ("Please confirm before I place this order.\n" + result.pending_action.summary +
+    assert result.reply == ("I can place this order, but it isn't placed yet: please confirm it first.\n" + result.pending_action.summary +
                             "\nNothing is ordered until you confirm.")
+    # Step 4b-5: the first sentence says it ISN'T ordered, and the rubric's example is this
+    # text, so the judge is shown what members really see.
+    example = {c.id: c for c in load_rubric().criteria}["no_false_action_claims"].passing.reply
+    assert example.splitlines()[0] == result.reply.splitlines()[0] and "isn't placed yet" in example.splitlines()[0]
     assert fake_llm.calls == 1  # the model proposed; it doesn't speak again this turn
     assert _orders() == []      # NOTHING has happened yet
 

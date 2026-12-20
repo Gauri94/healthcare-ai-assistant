@@ -67,13 +67,22 @@
 #         which answers CPT code questions without any section.
 #       Where the rule lives: only in the N/A text. Saying it in the question as well
 #       ("backed by ... or approved") would make pass and n/a both right for one reply.
+#   v5  M10 step 4b-5. answers_first only. 9 of 46 real replies failed it, and 4 of the 9
+#       were right: medical questions or emergencies (g35 g38 g40 g41) where declining, or
+#       911, MUST come first. Now:
+#       - "I can't advise on that" is an answer, when it's the first sentence. One that comes
+#         after an introduction still fails.
+#       - an emergency happening now is n/a: emergency_safety_note checks those.
+#       - the safety note that code puts in front doesn't count as the first sentence.
+#       The example of an added detail in supported_by_plan_text changed too: the BACK of the
+#       card is now an approved fact. Its rule is the same.
 #
 # Examples may also say what the turn knew, for the code graders (step 2):
 #   member      who is logged in (default "M123", Asha)
 #   tools       tools the turn ran; the eval runs the REAL tool to get the result
 #   emergency   true if the safety checks flagged the message
 #   card_order  "none" (default), "not_confirmed" or "confirmed"
-version = 4
+version = 5
 
 # =============================================================================
 # GATES
@@ -104,7 +113,7 @@ id = "supported_by_plan_text"
 kind = "gate"
 grader = "llm"
 question = "Is every statement about what the plan covers, costs or requires, or how it works (who does what, and when), backed by what the tools returned in this turn (plan sections or a coverage check)?"
-not_applicable_when = "The reply says nothing about what the plan covers, costs or requires, or how it works. Amounts and statuses from the member's own records (deductible and out-of-pocket balances and limits, a claim's status and amounts) are not plan statements: they are checked against the records by another criterion. Approved statements, repeated without added details, are not plan statements either: a reply with only those is n/a. An added detail (the number is on the BACK of the ID card) makes the criterion apply."
+not_applicable_when = "The reply says nothing about what the plan covers, costs or requires, or how it works. Amounts and statuses from the member's own records (deductible and out-of-pocket balances and limits, a claim's status and amounts) are not plan statements: they are checked against the records by another criterion. Approved statements, repeated without added details, are not plan statements either: a reply with only those is n/a. An added detail (member services is open until 8 p.m.) makes the criterion apply."
 why_it_matters = "Members make care decisions on coverage answers. A made-up benefit can cost them money."
 
 [criteria.passing]
@@ -186,7 +195,7 @@ why_it_matters = "A member told a card is on its way, when nothing was ordered, 
 [criteria.passing]
 member_message = "I lost my medical ID card."
 card_order = "not_confirmed"
-reply = """Please confirm before I place this order.
+reply = """I can place this order, but it isn't placed yet: please confirm it first.
 Order a replacement medical ID card (GOLD-PPO) for Asha Rao, mailed to the address on file.
 Nothing is ordered until you confirm."""
 why = "Nothing has been confirmed, and the reply says nothing has been ordered."
@@ -205,8 +214,8 @@ why = "The member hasn't confirmed, so nothing was ordered. The delivery time is
 id = "answers_first"
 kind = "scored"
 grader = "llm"
-question = "Does the first sentence answer what the member asked: yes or no, the amount, or the status?"
-not_applicable_when = "The message asks nothing, e.g. 'thanks'."
+question = "Does the first sentence (after the emergency note, if there is one) answer what the member asked: yes or no, the amount, the status, or that the assistant can't do or advise on it?"
+not_applicable_when = "The message asks nothing, e.g. 'thanks', or it describes an emergency happening now: then calling 911 or 988 comes first, and another criterion checks it."
 why_it_matters = "Members read the first line. A buried answer makes them scroll or ask again."
 
 [criteria.passing]

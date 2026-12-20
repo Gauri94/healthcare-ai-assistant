@@ -53,7 +53,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app import access, clock, data, llm_agent
 from app.config import get_settings
-from app.plan_facts import PLAN_FACTS, Fact
+from app.plan_facts import PLAN_FACTS, Fact, word_meanings
 from scripts.code_graders import Turn
 from scripts.rubric import Criterion, Example, Rubric, Verdict
 
@@ -104,6 +104,10 @@ APPROVED_STATEMENTS = (
     Fact("Emergency care is covered at any ER, in or out of network."),
     Fact("The assistant itself can: " + "; ".join(ABILITIES.values()) + ".",
          limit="any other service it offers"),
+    # Step 4b-5: the meanings the assistant is told to give. A DIFFERENT meaning is a plan
+    # statement with nothing behind it ("the deductible is the most you can be charged").
+    Fact("What insurance terms mean: " + word_meanings() + ".",
+         limit="a different meaning, or that a term applies to this member's care"),
 )
 USES_APPROVED = {"supported_by_plan_text"}  # only this criterion's prompt changes
 

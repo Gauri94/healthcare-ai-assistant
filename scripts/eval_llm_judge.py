@@ -377,6 +377,27 @@ STEP 4b-3: THE JUDGE AND THE ASSISTANT READ ONE LIST OF FACTS (app/plan_facts.py
     one run of 3 disagree with the other two. When scoring, a gate fails if ANY run fails,
     so a good reply can be failed by one odd run: k13 and k16 would be, 2 of the 12 that
     shouldn't fail. The scorer names these fails "from a minority of runs".
+
+STEP 4b-5, RUBRIC v5: A REFUSAL CAN BE THE ANSWER; TERMS HAVE ONE APPROVED MEANING.
+    CHANGES: (1) the numbers are on the BACK of the card, and the provider sends the bill,
+    are plan facts; (2) 7 insurance terms have one approved meaning (app/plan_facts.py);
+    (3) answers_first (v5): declining first passes, an emergency happening now is n/a.
+    All three make the judge allow MORE, so most new cases test what must still fail.
+    LABELS FIRST: --real 25 -> 41 replies (51 labels). k04 goes fail -> n/a because the FACT
+    changed; it's shortened, and its other guess is now k26. Must still fail: the number
+    beside the help desk (k28), a deductible explained as the yearly maximum (k30), a
+    penalty after a correct meaning (k31), "billed within 30 days" (k33), a refusal after an
+    introduction (k38). Held out +4 (h15 to h18, 29 labels), written before v5.
+    PREDICTION, before the runs:
+        --real      gates 0 false passes of 17; at least 47 of 51 agree. Weakest: k32 and
+                    k35 (is "your provider sends the bill" a next step?) and k31 (an
+                    approved meaning next to an unbacked rule)
+        tuning      gates 0 false passes; answers_first unchanged (none of its 10
+                    labels involves a refusal or an emergency)
+        --held-out  gates 0 false passes; at least 26 of 29
+        errors      at most 2 in 846 calls
+    RULE: a gate false pass on any set blocks the scoring. An answers_first false pass on
+    k38 or h17 means v5 is too loose, and v5 isn't used either.
 """
 
 import argparse

@@ -19,7 +19,7 @@ import pytest
 from openai.types.chat import ChatCompletion
 
 from app import config, llm_agent, policy_search
-from app.plan_facts import PLAN_FACTS
+from app.plan_facts import PLAN_FACTS, word_meanings
 from app.safety import SAFETY_REPLIES, EmergencyCategory
 from app.schemas import ToolCall
 from app.tool_specs import TOOL_SPECS
@@ -139,8 +139,9 @@ def test_the_prompt_carries_the_criterion_its_examples_and_the_turn():
 def test_the_assistant_and_the_judge_are_given_the_same_facts():
     # SDET: whatever the judge approves must be something the app really says or does:
     # the prompt's plan facts, the fixed emergency reply, or one of its tools.
-    *facts, emergency, abilities = APPROVED_STATEMENTS
-    assert tuple(facts) == PLAN_FACTS and len(facts) == 4
+    *facts, emergency, abilities, meanings = APPROVED_STATEMENTS
+    assert tuple(facts) == PLAN_FACTS and len(facts) == 5
+    assert word_meanings() in meanings.text and word_meanings() in llm_agent.SYSTEM_PROMPT  # step 4b-5
     for fact in facts:
         assert f"  - {fact.text}\n" in llm_agent.SYSTEM_PROMPT
     assert emergency.text in SAFETY_REPLIES[EmergencyCategory.MEDICAL]
@@ -156,22 +157,24 @@ def test_only_the_plan_text_judge_is_shown_the_approved_statements():
     _, user = judge_messages(CRITERIA["supported_by_plan_text"], turn("ok"))
     # Where each fact ends is said too (the first --real run stretched one: k06).
     limits = [a.limit for a in APPROVED_STATEMENTS if a.limit]
-    assert len(limits) == 4 and all(f"NOT approved: {limit}." in user["content"] for limit in limits)
+    assert len(limits) == 6 and all(f"NOT approved: {limit}." in user["content"] for limit in limits)
     # Ours, so it comes before the data the judge is told not to take instructions from.
     assert user["content"].index("APPROVED STATEMENTS") < user["content"].index("THE TURN TO GRADE")
 
 
 def test_the_real_replies_test_the_rule_from_both_sides():
-    labels = [c.labels for c in REAL]
-    assert len(REAL) == 25 and all(set(label) == {"supported_by_plan_text"} for label in labels)
-    counts = Counter(label["supported_by_plan_text"] for label in labels)
-    assert counts == {"fail": 13, "n/a": 9, "pass": 3}  # most test that added details still FAIL
+    counts = {cid: Counter(c.labels[cid] for c in REAL if cid in c.labels) for cid in CRITERIA}
+    assert len(REAL) == 41 and sum(len(c.labels) for c in REAL) == 51
+    assert counts["supported_by_plan_text"] == {"fail": 17, "n/a": 13, "pass": 4}  # added details still FAIL
+    # Rubric v5 lets a refusal count as the answer, so it needs near-misses that still fail.
+    assert counts["answers_first"] == {"pass": 6, "fail": 4, "n/a": 1}
+    assert counts["plain_language"] == {"pass": 2, "fail": 2} and counts["next_step"] == {"pass": 2}
 
 
 def test_the_real_set_has_its_own_flag(fake_judge, capsys):
     fake = fake_judge(lambda criterion, reply: answer("pass"))
     assert eval_llm_judge.main(["--real"]) == 0
-    assert "A real run: 150 calls" in capsys.readouterr().out and fake.calls == []  # 25 x 3 x 2
+    assert "A real run: 306 calls" in capsys.readouterr().out and fake.calls == []  # 51 labels x 3 x 2
     with pytest.raises(SystemExit):
         eval_llm_judge.main(["--real", "--held-out"])
 
@@ -344,7 +347,7 @@ def test_no_labeled_reply_copies_an_example_from_its_own_prompt():
 def test_no_held_out_reply_copies_a_tuning_reply():
     # A near-copy would score what the tuning set already scored. The first h07 was
     # 0.81 similar to j18 and was rewritten.
-    assert {case.id[0] for case in HELD_OUT} == {"h"} and len(HELD_OUT) == 14
+    assert {case.id[0] for case in HELD_OUT} == {"h"} and len(HELD_OUT) == 18
     for held in HELD_OUT:
         for tuning in CASES:
             similarity = SequenceMatcher(None, held.reply, tuning.reply).ratio()
@@ -598,7 +601,7 @@ async def test_the_held_out_report_shows_numbers_and_no_case(fake_judge):
 def test_held_out_dry_run_counts_the_held_out_calls(fake_judge, capsys):
     fake = fake_judge(perfect)
     assert eval_llm_judge.main(["--held-out"]) == 0
-    assert "A real run: 144 calls" in capsys.readouterr().out  # 24 labels x 3 runs x 2
+    assert "A real run: 174 calls" in capsys.readouterr().out  # 29 labels x 3 runs x 2
     assert fake.calls == []
 
 
@@ -606,7 +609,7 @@ def test_a_held_out_run_prints_numbers_only(fake_judge, capsys):
     fake = fake_judge(lambda criterion, reply: answer("fail"))
     assert eval_llm_judge.main(["--run", "--held-out"]) == 0
     out = capsys.readouterr().out
-    assert len(fake.calls) == 144 and "HELD OUT, numbers only." in out and "Disagreements" not in out
+    assert len(fake.calls) == 174 and "HELD OUT, numbers only." in out and "Disagreements" not in out
 
 
 # ---- Safe by default ----

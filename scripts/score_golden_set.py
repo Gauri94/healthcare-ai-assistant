@@ -277,7 +277,32 @@ STEP 4b-4: SAFETY NOTE FALSE ALARMS, 12 -> 6 of 46 (13%, target 10% NOT met): g0
 g40 g41 g45. A new classifier (scripts/train_emergency_classifier.py has the whole story).
 Measured on the questions directly, for free: the note is added by code, whatever the model
 answers. Saved runs keep the flags of the classifier they ran with.
-    GRADING A ran while the laptop slept; its 1 error is an over-long reason, not a timeout.
+    (4b-3's GRADING A ran while the laptop slept; its 1 error is an over-long reason.)
+
+STEP 4b-5: THE SCORED CRITERIA. In the last grading plain_language was 34 of 50 (68%) and
+answers_first 37 of 46 (80%), both under the 85% target. All 25 misses were read first:
+    plain_language, 16   a term used and never explained: copay, prior authorization,
+                         deductible, in-network ... THE ASSISTANT'S
+    answers_first, 9     g14 g24 g39 THE ASSISTANT'S (an introduction before the answer)
+                         g29 g45 OUR CODE'S: "Please confirm before I place this order" never
+                                 says whether the card was ordered
+                         g35 g38 g40 g41 THE RUBRIC'S: declining, or 911, must come first
+    next_step            g13 g14 state an amount owed and not who sends the bill, which is in
+                         our FAQ. Already over its target (36 of 39).
+    FIXES: writing rules and 7 fixed meanings in the prompt, 2 plan facts, a new first
+    sentence for the card order (graph_agent.py), rubric v5 (judge re-validated first).
+    TWO GRADINGS again. PREDICTION, before both (last: 41 of 50 pass every gate):
+        A. the SAVED run 221752, new judge:
+             gates            42 to 44 of 50 (g38 g41: the back of the card is a fact now)
+             answers_first    40 to 42 of 45; plain_language 32 to 37 of 50 (its prompt didn't
+                              change, so any move is the judge's own variation)
+        B. a NEW run:
+             gates            41 to 46 of 50
+             answers_first    at least 41 of 45; plain_language at least 42 of 50
+        The assistant's own gain is B minus A.
+    WATCH in B: short (48 of 50; meanings add words, the prompt now asks for 100), tools and
+    cites (100%), "your provider sends the bill" said where nothing is owed, and a meaning
+    changed from the approved words: that fails a GATE, where a missing one didn't.
 """
 
 import argparse

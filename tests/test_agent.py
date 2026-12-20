@@ -11,11 +11,13 @@ tests verify the HARD controls in code, assuming the model has been fooled.
 
 import json
 import re
+from pathlib import Path
 
 import openai
 import pytest
 
 from app import agent, budget, config, data, llm_agent, policy_search
+from app.plan_facts import WORD_MEANINGS
 from app.tool_specs import TOOL_SPECS
 from app.llm_agent import CUT_OFF_NOTE, CUT_OFF_REPLY
 from tests.conftest import ask, cut_off_reply, logged, text_reply, tool_reply
@@ -321,11 +323,36 @@ def test_the_claim_id_format_the_model_copies_can_never_be_a_claim():
 def test_the_prompt_states_each_fact_once_and_says_where_they_end():
     # One source of truth: a second copy elsewhere in the prompt could drift from the list.
     prompt = " ".join(llm_agent.SYSTEM_PROMPT.split())
-    for words in ("number is on the member ID card.", "member ID card too", "under 18", "written permission"):
+    for words in ("number is on the back of the member ID card.", "back of the member ID card too", "under 18",
+                  "written permission", "provider sends the bill"):
         assert prompt.count(words) == 1, words
     assert "on their ID card" not in prompt  # the old second copy
     assert "say you don't have it" in prompt
+    assert "where on the card" not in prompt  # it's a fact now, so not an example of a gap
     assert 'Say "the subscriber", not "you"' in prompt  # golden g26: the spouse was called the subscriber
+
+
+def test_the_prompt_gives_each_meaning_once_and_asks_for_the_answer_first():
+    # M10 step 4b-5. A soft control: whether replies follow it is measured on golden runs.
+    prompt = " ".join(llm_agent.SYSTEM_PROMPT.split())
+    assert len(WORD_MEANINGS) == 7
+    # Pinned word for word: the two that are easy to mix up, and a mix-up misleads members.
+    assert WORD_MEANINGS["deductible"] == "what you pay in a year before the plan starts paying for most services"
+    assert WORD_MEANINGS["out-of-pocket maximum"] == "the most you pay in a year for covered care"
+    for term, meaning in WORD_MEANINGS.items():
+        assert prompt.count(f"{term} ({meaning})") == 1, term
+    assert "The first sentence is the answer" in prompt and "At most 100 words" in prompt
+    # Square brackets are our CITATION format: a meaning in them could look like a source.
+    assert "put its meaning in parentheses" in prompt and "meaning in brackets" not in prompt
+
+
+def test_our_facts_and_meanings_agree_with_the_members_faq():
+    # SDET: the FAQ is what a search returns. If it changes, the prompt must not say otherwise.
+    faq = " ".join((Path(__file__).parent.parent / "data/policies/FAQ.md").read_text().split())
+    for words in ("An EOB is not a bill. Your provider sends the bill separately.",
+                  f"A copay is {WORD_MEANINGS['copay']}", "Coinsurance is a percentage",
+                  "The subscriber is the person who holds the coverage", "a statement sent after a claim is processed"):
+        assert words in faq, words
 
 
 async def test_the_model_is_told_never_to_give_medicine_even_as_first_aid(engine, fake_llm):

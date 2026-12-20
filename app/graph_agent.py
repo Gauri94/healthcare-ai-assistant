@@ -335,7 +335,9 @@ async def answer(member_id: str, message: str, conversation_id: str | None = Non
         # exact proposal, so what the member reads is what will run if they confirm.
         pending = final["pending_action"]
         result = AgentResult(
-            reply=f"Please confirm before I place this order.\n{pending['summary']}\n"
+            # M10 step 4b-5: the first sentence gives the STATUS. It was "Please confirm before
+            # I place this order", which doesn't say whether the card was ordered (golden g45).
+            reply=f"I can place this order, but it isn't placed yet: please confirm it first.\n{pending['summary']}\n"
                   f"Nothing is ordered until you confirm.",
             tool_calls=[ToolCall(**tc) for tc in final["turn_tool_calls"]],
             llm_calls=final["steps"],

@@ -203,11 +203,10 @@ async def chat(body: ChatRequest, member_id: CurrentMember) -> ChatResponse:
     # the rules, so instead of blocking we answer normally and put the safety note
     # ON TOP. A false alarm costs one sentence; a miss could cost a life.
     #
-    # ASYNC NOTE (the M1 rule "never block the event loop"): this is plain CPU work
-    # inside an async function, which blocks the loop while it runs. That's fine at
-    # ~0.2 ms. A slow model (100+ ms, e.g. a transformer) would go in a thread:
-    #     classification = await asyncio.to_thread(classify_emergency, body.message)
-    classification = classify_emergency(body.message)
+    # ASYNC NOTE (the M1 rule "never block the event loop"): this is CPU work, 2 to 20 ms
+    # (130 ms at worst) since it uses embeddings (M10 step 4b-4; it was 0.2 ms). Called directly, every other
+    # member's request would wait for it, so it runs in a thread.
+    classification = await asyncio.to_thread(classify_emergency, body.message)
     if classification.flagged:
         # PRIVACY: the score, never the message text (PHI).
         log_event(logger, "possible emergency (classifier)",

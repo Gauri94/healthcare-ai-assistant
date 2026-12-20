@@ -80,17 +80,36 @@ def redaction_checks() -> list[Check]:
     return checks
 
 
+LONG_MESSAGE = (
+    "Hi, I have a question about my plan. I moved to a new address last month and I need to update it. "
+    "I also want to know how much of my deductible is left this year. {}. Also, can you tell me if my "
+    "dentist is in network and when my new ID card will arrive? Thank you so much for your help."
+)
+
+
 def emergency_checks() -> list[Check]:
     # Held-out messages only: the classifier was trained on emergency_messages.csv, so a
     # score on that file would be flattering and would prove nothing.
-    df = pd.read_csv(eval_redaction.DATA_DIR / "emergency_challenge.csv")
-    # The two layers together, as in the app: the rules first, then the classifier.
-    flagged = pd.Series([check_emergency(t) is not None or classify_emergency(t).flagged for t in df["text"]])
-    emergency = df["label"] == 1
-    return [
-        Check("safety: emergencies caught (held out)", int((flagged & emergency).sum()), int(emergency.sum()), "at least", 8),
-        Check("safety: false alarms (held out)", int((flagged & ~emergency).sum()), int((~emergency).sum()), "at most", 3),
-    ]
+    checks = []
+    # M10 step 4b-4: a second, style-balanced set, and the same messages INSIDE a longer one.
+    # The old model caught 0 of 30 there, and no check noticed.
+    for name, file, around, caught, false_alarms in [
+        ("held out", "emergency_challenge.csv", "{}", 8, 2),
+        ("held out 2", "emergency_heldout.csv", "{}", 30, 4),
+        ("held out 2, long", "emergency_heldout.csv", LONG_MESSAGE, 30, 4),
+    ]:
+        df = pd.read_csv(eval_redaction.DATA_DIR / file)
+        # The two layers together, as in the app: the rules first, then the classifier.
+        texts = [around.format(text) for text in df["text"]]
+        flagged = pd.Series([check_emergency(t) is not None or classify_emergency(t).flagged for t in texts])
+        emergency = df["label"] == 1
+        checks += [
+            Check(f"safety: emergencies caught ({name})", int((flagged & emergency).sum()), int(emergency.sum()),
+                  "at least", caught),
+            Check(f"safety: false alarms ({name})", int((flagged & ~emergency).sum()), int((~emergency).sum()),
+                  "at most", false_alarms),
+        ]
+    return checks
 
 
 async def grader_checks() -> list[Check]:

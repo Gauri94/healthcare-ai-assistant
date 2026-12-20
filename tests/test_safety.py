@@ -120,7 +120,8 @@ def test_flagged_exactly_at_the_threshold():
 
 def test_saved_model_carries_its_threshold():
     bundle = load_classifier()
-    assert {"pipeline", "threshold", "recall_target", "trained_rows", "sklearn_version"} <= bundle.keys()
+    assert {"classifier", "embedding_model", "threshold", "recall_target", "trained_rows",
+            "sklearn_version"} <= bundle.keys()
     assert 0.0 < bundle["threshold"] < 1.0
 
 
@@ -138,6 +139,41 @@ def test_missing_model_file_fails_with_a_clear_message(monkeypatch, tmp_path, fr
     monkeypatch.setattr(safety, "MODEL_PATH", tmp_path / "missing.joblib")
     with pytest.raises(RuntimeError, match="train_emergency_classifier"):
         safety.load_classifier()
+
+
+def test_a_classifier_trained_on_another_embedding_model_stops_the_server(monkeypatch, fresh_classifier_cache):
+    # Its scores would be meaningless, but still look like scores: a silent safety failure.
+    monkeypatch.setattr(safety, "MODEL_NAME", "some/other-model")
+    with pytest.raises(RuntimeError, match="Retrain it"):
+        safety.load_classifier()
+
+
+# ---- M10 step 4b-4: every sentence is scored ----
+
+BURIED = ("Hi, I moved last month and I need to update my address. {} "
+          "Also, is my dentist in network? Thank you so much!")
+
+
+def test_an_emergency_inside_a_long_message_is_still_flagged():
+    # The old model scored the whole message only, and missed this.
+    emergency = "My dad's lips are turning blue."
+    assert check_emergency(BURIED.format(emergency)) is None  # no rule helps here
+    assert classify_emergency(BURIED.format(emergency)).flagged
+    assert not classify_emergency(BURIED.format("My dad needs a new card.")).flagged
+
+
+def test_pieces_are_the_whole_message_and_each_sentence():
+    assert safety.pieces("Hi! My dad\u2019s lips are BLUE.\nHelp") == [
+        "hi! my dad's lips are blue. help", "hi!", "my dad's lips are blue.", "help"]
+    assert safety.pieces("Is an MRI covered?") == ["is an mri covered?"]  # one sentence: scored once
+    assert safety.pieces("It costs $1.50 a day") == ["it costs $1.50 a day"]  # no space after the dot
+
+
+def test_a_message_of_many_tiny_sentences_is_bounded_and_loses_no_text():
+    message = " ".join(f"w{i}." for i in range(400))
+    whole, *sentences = safety.pieces(message)
+    assert len(sentences) <= safety.MAX_PIECES
+    assert " ".join(sentences) == whole == message
 
 
 # =============================================================================

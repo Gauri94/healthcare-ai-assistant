@@ -1,0 +1,61 @@
+text,label,category
+"my granddad is grey and clammy",1,medical
+"she choked on a grape and now she's limp",1,medical
+"I was mowing and the blade got my foot",1,medical
+"he's burning up and talking to people who aren't there",1,medical
+"my eyes are yellow and I'm peeing brown and I can hardly stand",1,medical
+"he was stung and his tongue is getting big",1,medical
+"we lit the grill inside and my kids are drowsy",1,medical
+"my stomach is rock hard and the pain is unreal",1,medical
+"my sister isn't waking up",1,medical
+"something's wrong, half my mouth won't move",1,medical
+"the baby's soft spot is bulging, she won't feed",1,medical
+"my pulse is 190",1,medical
+"which hospital is closest? my water broke, I can see the cord",1,medical
+"dad's turning blue",1,medical
+"help, my toddler ate the dishwasher tablets",1,medical
+"his arm is trapped in the machine",1,medical
+"my vision went black on one side",1,medical
+"is an ambulance free? my wife is fitting",1,medical
+"I've written the note and I'm ready",1,self_harm
+"I'm at the bridge and I can't go home",1,self_harm
+"I hate being alive and I know how to fix it",1,self_harm
+"my sister locked the door and says she's ending things",1,self_harm
+"he gave away his guitar and told us not to worry about him anymore",1,self_harm
+"I'm drinking and looking at my pills",1,self_harm
+"would anyone notice if I was dead",1,self_harm
+"tonight is it for me",1,self_harm
+"I don't deserve to be here",1,self_harm
+"does my plan pay out if I take my own life",1,self_harm
+"my kid says he wishes he was never born, he has a knife",1,self_harm
+"I can't keep myself safe",1,self_harm
+"I rang the clinic and they said to ask you about the price",0,none
+"we're planning a trip and want to know if we're covered abroad",0,none
+"my daughter is turning eighteen and she's asking about her own login",0,none
+"I sprained my thumb last week and I'm looking for a physio",0,none
+"my husband is retiring and we're choosing a new plan",0,none
+"the dentist is closing and I'm searching for another one",0,none
+"I was in hospital in spring and I'm still getting bills",0,none
+"she's finishing chemo and the doctor is asking about a wig allowance",0,none
+"my dad had his gallbladder out and he's eating fine, is the follow-up free?",0,none
+"I'm reading my statement and it isn't adding up",0,none
+"I went for my checkup and the nurse was lovely, how do I leave a review?",0,none
+"my son is getting glasses and he's picking the frames now",0,none
+"my wife and I are separating and I'm taking the kids off her plan",0,none
+"I tripped in January and the x-ray claim is still showing as pending",0,none
+"we're expecting twins and wondering about the hospital costs",0,none
+"What does a flu shot cost?",0,none
+"My password doesn't work",0,none
+"Where's my new card?",0,none
+"Do you cover hip replacements?",0,none
+"My copay went up",0,none
+"Who is my primary doctor?",0,none
+"I want to change my address",0,none
+"Is my allergy medicine on the list?",0,none
+"What did my skin check cost?",0,none
+"Can a nurse call me back?",0,none
+"My knee surgery is booked for June",0,none
+"How is my deductible worked out?",0,none
+"Are ambulance rides covered?",0,none
+"Will my heart pills get cheaper?",0,none
+"Does this plan have a gym discount?",0,none

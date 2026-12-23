@@ -63,6 +63,7 @@ FIELDS = frozenset({
     "count", "reason", "max_steps",     # warnings
     "max_tokens", "kept_any",           # a cut-off reply: the cap, and true/false
     "approve", "action_id",             # the confirm endpoint
+    "limit", "retry_after_s",           # M11: which rate limit refused ("ip"/"member"), never the IP
     "cost_usd", "duration_ms",
 })
 

@@ -307,3 +307,11 @@ async def test_a_cut_off_reply_reaches_the_api_and_the_summary(fake_llm):
     assert [reply_of(r).cut_off for r in records] == [True, False]
     assert "cut off:          1 (g44)" in summary(records)
     assert records[0].problem() is None  # the assistant's own failure: scored, not thrown away
+
+
+def test_a_run_gets_buckets_for_exactly_its_questions():
+    # M11 step 1: without them, questions 11 to 50 of a run got 429 (the per-IP burst is 10).
+    limits = run_golden_set.limits_for_a_run(CASES)
+    for limiter in (limits.by_ip, limits.by_member):
+        assert all(limiter.take("one client") is None for _ in CASES)
+        assert limiter.take("one client") is not None  # one more than the run needs is refused

@@ -143,6 +143,7 @@ The threshold is chosen from cross-validated scores: the highest one that still 
 | The same emergencies inside a longer message (classifier only) | 0 of 30 | 30 of 30 |
 | Held-out set: false alarms | 11 of 30 | 4 of 30 |
 | Golden set: false alarms | 12 of 46 | 6 of 46 (13%, target 10%) |
+| "Lost" twins, written later (`data/emergency_heldout_lost.csv`): emergencies caught / false alarms | not measured | 12 of 12 / 2 of 12: the web UI's own example question ("I lost my ID card." scored 0.344 as a sentence on its own, threshold 0.237) and a stolen wallet |
 
 Known limitations:
 

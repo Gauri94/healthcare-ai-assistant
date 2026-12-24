@@ -14,24 +14,34 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.schemas import ChatRequest, ChatResponse
+from app.schemas import ChatRequest, ChatResponse, Citation
 from tests.conftest import ASHA, text_reply
 
 WEB_SRC = Path(__file__).resolve().parents[1] / "web" / "src"
 
 
-def ui_reply_fields() -> list[str]:
+def ui_type_fields(name: str) -> list[str]:
+    """The field names of `export type <name> = { ... };` in api.ts."""
     source = (WEB_SRC / "api.ts").read_text()
-    block = re.search(r"export type ChatReply = \{(?P<body>.*?)\n\};", source, re.DOTALL)
-    assert block, "type ChatReply not found in api.ts: did its format change?"
+    block = re.search(rf"export type {name} = \{{(?P<body>.*?)\n\}};", source, re.DOTALL)
+    assert block, f"type {name} not found in api.ts: did its format change?"
     fields = re.findall(r"^\s*(\w+):", block["body"], re.MULTILINE)
-    assert fields, "no fields found in ChatReply"
+    assert fields, f"no fields found in {name}"
     return fields
+
+
+def ui_reply_fields() -> list[str]:
+    return ui_type_fields("ChatReply")
 
 
 def test_every_field_the_ui_reads_is_in_chat_response():
     missing = set(ui_reply_fields()) - set(ChatResponse.model_fields)
     assert not missing, f"the UI reads fields the server doesn't send: {sorted(missing)}"
+
+
+def test_the_uis_citation_type_matches_the_servers():
+    # M13 step 3: the Sources list reads all three fields of each citation.
+    assert set(ui_type_fields("Citation")) == set(Citation.model_fields)
 
 
 @pytest.fixture

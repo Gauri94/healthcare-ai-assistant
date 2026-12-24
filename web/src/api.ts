@@ -7,8 +7,18 @@ export type Health = { status: string };
 // more (tool_calls, cost_usd, ...); extra fields are simply ignored.
 // tests/test_web_api_types.py checks every name here exists in ChatResponse, so a
 // field renamed on the server can't leave the UI reading `undefined`.
+// One plan-document section the reply cites (app/schemas.py Citation). The server
+// builds this list from its SEARCH results, never from the model's text, and every
+// [source_id] left in `reply` is in it: unverified ones were removed (app/citations.py).
+export type Citation = {
+  source_id: string; // "SILVER-HMO#prescription-drugs", as written in the reply
+  document: string; // "SILVER-HMO"
+  section: string; // "Prescription drugs"
+};
+
 export type ChatReply = {
   reply: string;
+  citations: Citation[];
   mode: string; // "llm", "fallback" or "emergency"
   fallback_reason: string | null;
   emergency: string | null; // "medical" (911) or "self_harm" (988)
@@ -146,6 +156,8 @@ function isChatReply(value: unknown): value is ChatReply {
   const v = value as Record<string, unknown>;
   return (
     typeof v.reply === "string" &&
+    Array.isArray(v.citations) &&
+    v.citations.every(isCitation) &&
     typeof v.mode === "string" &&
     isStringOrNull(v.fallback_reason) &&
     isStringOrNull(v.emergency) &&
@@ -154,6 +166,14 @@ function isChatReply(value: unknown): value is ChatReply {
     isStringOrNull(v.conversation_id) &&
     typeof v.request_id === "string"
   );
+}
+
+function isCitation(value: unknown): value is Citation {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return typeof v.source_id === "string" && typeof v.document === "string" && typeof v.section === "string";
 }
 
 function isStringOrNull(value: unknown): value is string | null {

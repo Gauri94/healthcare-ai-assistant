@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ApiError, sendChat, UNREACHABLE, type ChatReply } from "./api";
+import { Fragment, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { ApiError, sendChat, UNREACHABLE, type ChatReply, type Citation } from "./api";
+import { splitCitations } from "./citations";
 import type { DemoMember } from "./members";
 
 // ChatRequest.message has max_length=2000 in app/schemas.py. The box stops at the
@@ -15,9 +16,14 @@ type Turn =
   | { id: number; role: "assistant"; reply: ChatReply }
   | { id: number; role: "error"; text: string; requestId: string | null };
 
+// One example per kind of answer, so a visitor sees each feature: records (the
+// deductible tool), plan documents WITH CITATIONS (only search_plan_documents
+// answers cite; in the 2026-12-20 golden run the referral question got 2 sources,
+// the deductible and MRI questions 0), and a write action that needs confirming.
 const EXAMPLES = [
   "How much of my deductible is left?",
-  "Is a knee MRI (73721) covered?",
+  "Do I need a referral to see a specialist?",
+  "Are my prescriptions covered?",
   "I lost my ID card. Can I get a new one?",
 ];
 
@@ -169,7 +175,7 @@ function TurnView({ turn }: { turn: Turn }) {
         </div>
       );
     case "assistant":
-      return <AssistantBubble reply={turn.reply} />;
+      return <AssistantBubble turnId={turn.id} reply={turn.reply} />;
     case "error":
       return (
         <div className="row assistant">
@@ -186,19 +192,65 @@ function TurnView({ turn }: { turn: Turn }) {
   }
 }
 
-function AssistantBubble({ reply }: { reply: ChatReply }) {
+function AssistantBubble({ turnId, reply }: { turnId: number; reply: ChatReply }) {
   const isEmergency = reply.mode === "emergency";
   return (
     <div className="row assistant">
       {/* SAFETY: an emergency reply (911 or 988) is drawn as an alert, red and
           announced at once, never as one more grey bubble. */}
       <div className={isEmergency ? "bubble emergency" : "bubble assistant"} role={isEmergency ? "alert" : undefined}>
-        {reply.reply}
+        <ReplyText turnId={turnId} reply={reply} />
+        {reply.citations.length > 0 && <Sources turnId={turnId} citations={reply.citations} />}
         {reply.cut_off && <span className="meta">This answer was cut short.</span>}
         {reply.mode === "fallback" && (
           <span className="meta">Answered by the rule-based fallback, without the AI model.</span>
         )}
       </div>
+    </div>
+  );
+}
+
+// SECURITY (XSS): the reply is model-written text, so it's drawn as TEXT. React
+// escapes it: a reply containing "<img src=x onerror=...>" shows those characters
+// and runs nothing. The numbers are built from our own parts, never by putting
+// the reply into the page as HTML (dangerouslySetInnerHTML is never used here).
+function ReplyText({ turnId, reply }: { turnId: number; reply: ChatReply }) {
+  const parts = splitCitations(reply.reply, reply.citations);
+  return (
+    <div className="reply-text">
+      {parts.map((part, index) =>
+        part.kind === "text" ? (
+          // CONCEPT (FRAGMENT): groups children without adding an element. The
+          // index is a fine key here: parts never move or get removed.
+          <Fragment key={index}>{part.text}</Fragment>
+        ) : (
+          <sup key={index} className="cite">
+            {part.numbers.map((n) => (
+              <a key={n} href={`#source-${turnId}-${n}`} aria-label={`Source ${n}`}>
+                {n}
+              </a>
+            ))}
+          </sup>
+        ),
+      )}
+    </div>
+  );
+}
+
+function Sources({ turnId, citations }: { turnId: number; citations: readonly Citation[] }) {
+  return (
+    <div className="sources">
+      <span className="sources-title">Sources</span>
+      {/* An <ol> numbers its items 1, 2, 3 in the same order splitCitations uses,
+          so the number in the text and the number in the list always match. */}
+      <ol>
+        {citations.map((citation, index) => (
+          <li key={citation.source_id} id={`source-${turnId}-${index + 1}`}>
+            {citation.section}
+            <span className="source-doc">{citation.document}</span>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }

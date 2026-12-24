@@ -78,13 +78,42 @@ jobs:
     name: Build and try the image
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # M11 step 3: on main this job also PUBLISHES the image, so this job, and only this
+    # one, may write packages. (A pull request from someone else's fork always gets a
+    # read-only token from GitHub, whatever this says.)
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - name: Build
-        run: docker build -t healthcare-ai-assistant:ci .
+        # The label links the published image to this repository on GitHub.
+        run: >-
+          docker build -t healthcare-ai-assistant:ci
+          --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" .
       - name: Start it and ask a few questions
         run: scripts/smoke_test.sh healthcare-ai-assistant:ci
-# NEXT, once there is a cloud account: a deploy job that logs in with OIDC (a short-lived
-# token, no stored password), pushes this same image, and waits for a person's approval.
+      # CONCEPT (BUILD ONCE, DEPLOY THE SAME BYTES): what's published is the image the smoke
+      # test just ran, not a rebuild. It's tagged with the commit, and the run's summary
+      # shows its DIGEST (sha256:..., a hash of the image itself). Azure is told to run that
+      # digest: a tag can be moved to other bytes later, a digest can't.
+      # Built on GitHub's amd64 machines, which is what Azure runs. An image built on an
+      # Apple Silicon Mac is arm64 and wouldn't start there.
+      # Deploy only a digest from a run where all three jobs are green.
+      - name: Publish the tested image (pushes to main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="$image:sha-$GITHUB_SHA"
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag healthcare-ai-assistant:ci "$tag"
+          docker push "$tag"
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$tag")"
+          echo "Deploy this exact image: \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          docker logout ghcr.io
+# NEXT: a deploy job that logs in to Azure with OIDC (a short-lived token, no stored
+# password) and waits for a person's approval. For now the deploy is one manual command.

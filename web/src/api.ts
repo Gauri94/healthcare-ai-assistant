@@ -3,6 +3,38 @@
 
 export type Health = { status: string };
 
+// The parts of app/schemas.py's ChatResponse that the UI uses. The server sends
+// more (tool_calls, cost_usd, ...); extra fields are simply ignored.
+// tests/test_web_api_types.py checks every name here exists in ChatResponse, so a
+// field renamed on the server can't leave the UI reading `undefined`.
+export type ChatReply = {
+  reply: string;
+  mode: string; // "llm", "fallback" or "emergency"
+  fallback_reason: string | null;
+  emergency: string | null; // "medical" (911) or "self_harm" (988)
+  possible_emergency: boolean;
+  cut_off: boolean;
+  conversation_id: string | null;
+  request_id: string;
+};
+
+// CONCEPT (ERRORS AS DATA): a failed request becomes an ApiError that carries what
+// the screen needs: the status, a sentence a member can read, and the request ID,
+// so a bug report can be matched to the server's log line.
+export class ApiError extends Error {
+  readonly status: number;
+  readonly requestId: string | null;
+
+  constructor(status: number, message: string, requestId: string | null) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.requestId = requestId;
+  }
+}
+
+export const UNREACHABLE = "The server couldn't be reached. Check that it's running, then try again.";
+
 export async function getHealth(signal?: AbortSignal): Promise<Health> {
   const response = await fetch("/health", { signal });
   // CONCEPT (HTTP): fetch only throws on network failure. A 500 or 404 is still
@@ -21,6 +53,72 @@ export async function getHealth(signal?: AbortSignal): Promise<Health> {
   return body;
 }
 
+export async function sendChat(
+  token: string,
+  message: string,
+  conversationId: string | null,
+  signal?: AbortSignal,
+): Promise<ChatReply> {
+  // SECURITY: the token goes in the Authorization header, the only place the
+  // server reads identity from. The body has no member ID; the server would
+  // refuse one (ChatRequest has extra="forbid").
+  const response = await fetch("/chat", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    // A first message has no conversation yet. Leaving the key out (rather than
+    // sending null) asks the server to start a new one.
+    body: JSON.stringify(
+      conversationId === null ? { message } : { message, conversation_id: conversationId },
+    ),
+    signal,
+  });
+
+  const requestId = response.headers.get("X-Request-ID");
+  const body: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new ApiError(response.status, errorText(response.status, body), requestId);
+  }
+  if (!isChatReply(body)) {
+    throw new ApiError(response.status, "The server sent a reply this page can't read.", requestId);
+  }
+  return body;
+}
+
+// The sentence shown when a request fails. The server's own words are used where
+// they're written for members: the 429 reply ends with what to do in an emergency,
+// and a tool error says what wasn't found.
+function errorText(status: number, body: unknown): string {
+  const detail = detailOf(body);
+  if (status === 401) {
+    return "Your sign-in wasn't accepted. Switch member and sign in again.";
+  }
+  if (status === 422) {
+    // FastAPI's 422 detail is a list of field errors for developers, not members.
+    return "That message couldn't be sent. Messages must be 1 to 2,000 characters.";
+  }
+  if (detail !== null) {
+    return detail;
+  }
+  // CONCEPT (PROXIES): when the app itself is down, the thing in front of it (Vite
+  // in development, the host's ingress when deployed) answers 502 or 503, with no
+  // JSON of ours. To the member, that's "can't reach the server", not a server bug.
+  if (status === 502 || status === 503) {
+    return UNREACHABLE;
+  }
+  return `Something went wrong on the server (HTTP ${status}). Please try again.`;
+}
+
+function detailOf(body: unknown): string | null {
+  if (typeof body === "object" && body !== null && "detail" in body && typeof body.detail === "string") {
+    return body.detail;
+  }
+  return null;
+}
+
 // TYPESCRIPT: `value is Health` makes this a TYPE GUARD: where it returns true,
 // TypeScript treats the value as a Health from then on.
 function isHealth(value: unknown): value is Health {
@@ -30,4 +128,27 @@ function isHealth(value: unknown): value is Health {
     "status" in value &&
     typeof value.status === "string"
   );
+}
+
+function isChatReply(value: unknown): value is ChatReply {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  // TYPESCRIPT: Record<string, unknown> lets us read any key, and every value is
+  // still `unknown`, so each one must be checked before it's trusted.
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.reply === "string" &&
+    typeof v.mode === "string" &&
+    isStringOrNull(v.fallback_reason) &&
+    isStringOrNull(v.emergency) &&
+    typeof v.possible_emergency === "boolean" &&
+    typeof v.cut_off === "boolean" &&
+    isStringOrNull(v.conversation_id) &&
+    typeof v.request_id === "string"
+  );
+}
+
+function isStringOrNull(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
 }

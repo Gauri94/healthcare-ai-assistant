@@ -242,15 +242,151 @@ button {
 .tone-amber { background: #fbecd2; color: #8a5300; }
 .tone-blue { background: #dde9fb; color: #1d4f9c; }
 
-/* ---- Signed in ---- */
+/* ---- Chat ---- */
 
-.topics {
-  margin: 0;
-  padding-left: 1.2rem;
+/* The card fills the screen below the header; only the messages scroll, so the
+   box to type in stays in view. dvh = the height actually visible on a phone
+   (vh counts the space behind the browser's own address bar). */
+.chat {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 12rem);
+  min-height: 26rem;
+  padding: 0;
+  overflow: hidden;
 }
 
-.topics li {
-  margin-bottom: 0.3rem;
+.chat-log {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.empty {
+  margin: auto 0;
+  text-align: center;
+}
+
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 1.25rem;
+}
+
+.chip {
+  padding: 0.45rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.9rem;
+}
+
+.chip:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.row {
+  display: flex;
+}
+
+.row.member {
+  justify-content: flex-end;
+}
+
+.bubble {
+  max-width: 80%;
+  padding: 0.65rem 0.95rem;
+  border-radius: 16px;
+  white-space: pre-wrap; /* keep the line breaks the reply was written with */
+  overflow-wrap: anywhere;
+}
+
+.bubble.member {
+  background: var(--primary);
+  color: #fff;
+  border-bottom-right-radius: 4px;
+}
+
+.bubble.assistant {
+  background: #f0f2f5;
+  border-bottom-left-radius: 4px;
+}
+
+.bubble.typing {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.bubble.emergency {
+  background: #fde8e8;
+  color: #7a1712;
+  border: 1px solid #f4b4ae;
+  font-weight: 600;
+  border-bottom-left-radius: 4px;
+}
+
+.bubble.error {
+  background: #fff4e5;
+  color: #7a4100;
+  border: 1px solid #f5d2a3;
+  border-bottom-left-radius: 4px;
+}
+
+.meta {
+  display: block;
+  margin-top: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 400;
+  font-style: normal;
+  color: var(--muted);
+}
+
+.composer {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-end;
+  padding: 0.75rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.composer textarea {
+  flex: 1;
+  resize: none;
+  font: inherit;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.send {
+  padding: 0.6rem 1.2rem;
+  border: none;
+  border-radius: 10px;
+  background: var(--primary);
+  color: #fff;
+  font-weight: 600;
+}
+
+.send:disabled {
+  background: #b8c4cc;
+  cursor: not-allowed;
+}
+
+/* Read by screen readers, invisible on screen: the textarea's label. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 @media (max-width: 480px) {
@@ -267,13 +403,17 @@ button {
   .card {
     padding: 1.25rem;
   }
-}
 
-.coming {
-  margin: 1.5rem 0 0;
-  padding: 0.75rem 1rem;
-  border-radius: 10px;
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-weight: 550;
+  .chat {
+    padding: 0;
+    height: calc(100dvh - 10rem);
+  }
+
+  .chat-log {
+    padding: 1rem;
+  }
+
+  .bubble {
+    max-width: 90%;
+  }
 }

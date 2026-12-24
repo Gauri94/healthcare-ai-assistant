@@ -29,7 +29,7 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 | `app/embeddings.py` | Local embedding model (bge-small-en-v1.5 via fastembed): text → 384 numbers, so member questions never leave the server |
 | `app/auth.py` | Login token → `member_id` (the only source of identity) |
 | `app/schemas.py` | Pydantic request/response models |
-| `app/graph_agent.py` | LangGraph agent (default): graph of nodes, multi-turn memory via a checkpointer, deleted after 30 idle minutes |
+| `app/graph_agent.py` | LangGraph agent (default): graph of nodes, multi-turn memory via a checkpointer, deleted after 30 idle minutes. The model is sent the last 20 messages: the current turn always whole, earlier turns only whole. Older turns are dropped, not summarized, by choice: conversations are short and every fact comes from a fresh tool call, while a summary would add an LLM call, new text holding health data, and a way to be wrong. To revisit only if a multi-turn eval shows lost context hurting answers |
 | `app/llm_agent.py` | Hand-written agent loop (`AGENT_ENGINE=loop`), shared tool execution, and `chat_completion`, the one place either engine calls the LLM |
 | `app/agent.py` | Rule-based fallback planner (no LLM) |
 | `app/plan_facts.py` | Plan facts the assistant may state without a lookup, and fixed meanings for insurance terms: one list shared by its prompt and the LLM judge |
@@ -70,7 +70,7 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 uv run pytest -q
 ```
 
-The suite has about 974 tests and runs in about 7 seconds, with no LLM cost. The first run downloads the embedding model (64 MB, into `~/.cache/fastembed`); after that it needs no network. A scripted **fake LLM** forces situations that are hard to trigger with a real model, and the tests check that the code still holds:
+The suite has about 979 tests and runs in about 7 seconds, with no LLM cost. The first run downloads the embedding model (64 MB, into `~/.cache/fastembed`); after that it needs no network. A scripted **fake LLM** forces situations that are hard to trigger with a real model, and the tests check that the code still holds:
 
 | Area | Examples |
 |---|---|

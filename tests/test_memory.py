@@ -118,3 +118,65 @@ def test_history_trimming_never_starts_with_an_orphaned_tool_message():
     trimmed = _recent_history(history, max_messages=4)  # a naive cut would start at the tool message
     assert trimmed[0]["role"] == "user"
     assert trimmed == history[4:]
+
+
+# =============================================================================
+# The history window must keep the CURRENT turn whole (a pre-existing bug, fixed after M11)
+# =============================================================================
+
+def _long_turn(question: str, rounds: int, tools_per_round: int) -> list[dict]:
+    """One turn: the question, then `rounds` x (an assistant asking for tools + their results)."""
+    # PYTHON (TYPE HINTS): declared, because Pylance would guess list[dict[str, str]] from this
+    # first message and then refuse the assistant message below (content None, a tool_calls list).
+    turn: list[dict] = [{"role": "user", "content": question}]
+    for r in range(rounds):
+        ids = [f"c{r}-{t}" for t in range(tools_per_round)]
+        turn.append({"role": "assistant", "content": None, "tool_calls": [{"id": i} for i in ids]})
+        turn += [{"role": "tool", "tool_call_id": i, "content": "{}"} for i in ids]
+    return turn
+
+
+def test_a_current_turn_longer_than_the_window_is_sent_whole():
+    # 4 rounds of 4 parallel tools: 21 messages, inside the step limit (5 LLM calls).
+    turn = _long_turn("What do I owe on my last four claims?", rounds=4, tools_per_round=4)
+    assert len(turn) == 21
+    assert _recent_history(turn, max_messages=20) == turn   # the bug: [] (only the system prompt went)
+
+
+def test_earlier_turns_fill_the_window_only_as_whole_turns():
+    old = [{"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"}]
+    middle = _long_turn("q2", rounds=1, tools_per_round=2) + [{"role": "assistant", "content": "a2"}]  # 5
+    current = _long_turn("q3", rounds=2, tools_per_round=1)                                           # 5
+    history = old + middle + current
+    assert _recent_history(history, max_messages=10) == middle + current   # 10 fit exactly
+    assert _recent_history(history, max_messages=9) == current             # `middle` would be cut: left out whole
+    assert _recent_history(history, max_messages=12) == history            # everything fits
+
+
+def test_without_the_members_question_nothing_is_sent():
+    # Can't happen (answer() always adds the question first), but tool results without
+    # the question that asked for them would be an invalid conversation for the API.
+    assert _recent_history(_long_turn("q", rounds=1, tools_per_round=1)[1:]) == []
+
+
+def test_a_current_turn_over_the_window_leaves_out_every_earlier_turn():
+    earlier = [{"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"}]
+    current = _long_turn("q2", rounds=4, tools_per_round=4)
+    assert _recent_history(earlier + current, max_messages=20) == current
+
+
+async def test_a_long_turn_still_sends_the_question_on_its_last_call(fake_llm):
+    # Through the real graph: 4 rounds of 4 claim lookups, then the answer. Before the fix,
+    # the 5th call sent the model only the system prompt: no question, no claim results.
+    claims = ["C-1001", "C-1002", "C-1003", "C-1004"]
+    fake_llm.script = [tool_reply(*[("get_claim_status", {"claim_id": c}) for c in claims])
+                       for _ in range(4)]
+    fake_llm.script.append(text_reply("Here is what you owe on each claim."))
+    result = await answer("M123", "What do I owe on my last four claims?")
+
+    assert fake_llm.calls == 5
+    last_call = fake_llm.requests[4]
+    roles = [m["role"] for m in last_call]
+    assert roles[:2] == ["system", "user"] and roles.count("tool") == 16
+    assert last_call[1]["content"] == "What do I owe on my last four claims?"
+    assert result.reply == "Here is what you owe on each claim."

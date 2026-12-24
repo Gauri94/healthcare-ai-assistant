@@ -107,11 +107,26 @@ def _recent_history(messages: list[dict], max_messages: int = 20) -> list[dict]:
     "user" message: starting at a "tool" message whose tool call was cut off
     would be an invalid conversation for the LLM API.
     (A better production approach: SUMMARIZE older turns instead of dropping them.)
+
+    THE CURRENT TURN IS ALWAYS SENT WHOLE (a bug fixed after M11). Before, the cut was
+    "the last 20 messages, then skip to the first user message". One turn can be longer
+    than 20: 4 rounds of 4 tool calls is 1 + 4 x (1 + 4) = 21 messages, inside the step
+    limit. Then no user message was left after the cut, and the model got ONLY the system
+    prompt: no question, no tool results. The citation check reads the same slice, so the
+    turn's own search results were gone too, and correct citations would be removed.
+    Now: the current turn goes whole (max_agent_steps is what bounds its size), and
+    earlier turns are added, newest first, only as WHOLE turns while they fit.
     """
-    recent = messages[-max_messages:]
-    while recent and recent[0].get("role") != "user":
-        recent = recent[1:]
-    return recent
+    # Where each turn starts: every turn begins with the member's message.
+    starts = [i for i, message in enumerate(messages) if message.get("role") == "user"]
+    if not starts:
+        return []                      # never happens: answer() always adds the question first
+    keep_from = starts[-1]             # the current turn, however long
+    for start in reversed(starts[:-1]):
+        if len(messages) - start > max_messages:
+            break                      # this turn would only fit in part: stop before it
+        keep_from = start
+    return messages[keep_from:]
 
 
 async def call_model(state: AgentState) -> dict:

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getHealth } from "./api";
+import { Chat } from "./Chat";
 import { DEMO_MEMBERS, type DemoMember } from "./members";
 
 // TYPESCRIPT: a UNION of string literals. `server` can only ever be one of these
@@ -56,10 +57,14 @@ export function App() {
       </p>
 
       <main className="content">
+        {/* CONCEPT (KEY RESETS STATE): a new key makes React throw the old Chat
+            away and start a new one. A conversation belongs to one member (the
+            server keys it by member ID too), so a switch must never carry over
+            the messages or the conversation ID. */}
         {member === null ? (
           <MemberPicker onPick={setMember} />
         ) : (
-          <Welcome member={member} />
+          <Chat key={member.token} member={member} />
         )}
       </main>
     </div>
@@ -95,23 +100,6 @@ function MemberPicker({ onPick }: { onPick: (member: DemoMember) => void }) {
           </li>
         ))}
       </ul>
-    </section>
-  );
-}
-
-function Welcome({ member }: { member: DemoMember }) {
-  return (
-    <section className="card" aria-label="Signed in">
-      <h1>Hi {member.name}</h1>
-      <p className="muted">Signed in as {member.name}: {member.role.toLowerCase()}.</p>
-      <h2>What you'll be able to ask</h2>
-      <ul className="topics">
-        <li>Where a claim is, and what you owe for it</li>
-        <li>Whether a procedure is covered by your plan</li>
-        <li>How much of your deductible is left</li>
-        <li>A replacement ID card, which you confirm before it's ordered</li>
-      </ul>
-      <p className="coming">The chat window is the next step.</p>
     </section>
   );
 }

@@ -389,6 +389,75 @@ button {
   white-space: nowrap;
 }
 
+/* ---- Citations ---- */
+
+.cite {
+  margin-left: 0.15rem;
+  font-size: 0.68rem;
+  line-height: 0;
+}
+
+.cite a {
+  display: inline-block;
+  min-width: 0.95rem;
+  margin-right: 0.1rem;
+  padding: 0.12rem 0.22rem;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+  text-decoration: none;
+}
+
+.cite a:hover {
+  background: #0a4f4f;
+}
+
+.sources {
+  margin-top: 0.7rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid #dde1e6;
+  font-size: 0.85rem;
+  white-space: normal;
+}
+
+.sources-title {
+  display: block;
+  margin-bottom: 0.2rem;
+  font-weight: 650;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 0.72rem;
+}
+
+.sources ol {
+  margin: 0;
+  padding-left: 1.3rem;
+}
+
+.sources li {
+  margin-bottom: 0.15rem;
+}
+
+/* When a number in the text is clicked, its source is the URL's #target. */
+.sources li:target {
+  background: #fff6d6;
+  border-radius: 4px;
+}
+
+.source-doc {
+  margin-left: 0.45rem;
+  padding: 0 0.4rem;
+  border-radius: 4px;
+  background: #e4e8ed;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
 @media (max-width: 480px) {
   .topbar,
   .demo-banner {

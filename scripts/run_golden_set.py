@@ -46,6 +46,7 @@ import httpx
 from pydantic import BaseModel
 
 from app import main as api
+from app import rate_limit
 from app.auth import FAKE_TOKENS
 from app.config import get_settings
 from app.schemas import ChatResponse
@@ -123,8 +124,20 @@ async def ask(client: httpx.AsyncClient, case: GoldenCase) -> RunRecord:
                      response=ChatResponse.model_validate_json(response.text))
 
 
+def limits_for_a_run(cases: list[GoldenCase]) -> rate_limit.ChatLimits:
+    """M11 step 1: the run is ONE client asking every question in a row, by design. With
+    the app's limits (10 at once per IP) questions 11 to 50 got 429 and the run was invalid.
+    So the run gets buckets that hold exactly its questions: in THIS process only, and
+    the server's settings and limits are untouched."""
+    limits = rate_limit.ChatLimits()
+    for limiter in (limits.by_ip, limits.by_member):
+        limiter.burst = len(cases)  # bucket keys are created full, so each starts at this
+    return limits
+
+
 async def collect(cases: list[GoldenCase]) -> list[RunRecord]:
     pin_eval_date()
+    rate_limit.limits = limits_for_a_run(cases)
     limit = asyncio.Semaphore(CONCURRENCY)
     # raise_app_exceptions=False: a crash in the app becomes a 500 response, as a real
     # client would see it, so one crash doesn't throw away the other 49 paid replies.

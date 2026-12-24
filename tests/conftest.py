@@ -30,7 +30,7 @@ from functools import lru_cache
 import pytest
 from openai.types.chat import ChatCompletion
 
-from app import actions, budget, clock, config, graph_agent, llm_agent, tools
+from app import actions, budget, clock, config, graph_agent, llm_agent, rate_limit, tools
 
 ASHA = {"Authorization": "Bearer token-asha"}  # member M123
 BEN = {"Authorization": "Bearer token-ben"}    # member M456
@@ -149,6 +149,8 @@ def isolated_app(monkeypatch):
     monkeypatch.setattr(graph_agent, "_confirm_lock", asyncio.Lock())
     # M9 step 4b: no conversation activity times carried between tests.
     monkeypatch.setattr(graph_agent, "_last_active", {})
+    # M11 step 1: full rate-limit buckets for every test (built from the settings above).
+    monkeypatch.setattr(rate_limit, "limits", rate_limit.ChatLimits())
 
     yield  # ---- the test runs here ----
 

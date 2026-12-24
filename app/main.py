@@ -16,10 +16,10 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import FastAPI, Path, Request, Response
+from fastapi import FastAPI, HTTPException, Path, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from app import audit, graph_agent, llm_agent, policy_search, privacy, redaction
+from app import audit, graph_agent, llm_agent, policy_search, privacy, rate_limit, redaction
 from app.audit import log_event
 from app.auth import CurrentMember
 from app.config import get_settings
@@ -169,8 +169,35 @@ async def coverage(
 # CONCEPT: `body: ChatRequest` tells FastAPI to read the JSON request body and
 # validate it with Pydantic. Bad input (empty message, too long, unknown fields
 # like member_id) -> automatic 422 with details, and this function never runs.
+def _client_ip(request: Request) -> str:
+    # SECURITY: request.client is the TCP connection's other end. Behind a hosting proxy
+    # that's the PROXY, so every visitor would share one bucket (step 2 tells uvicorn which
+    # proxy to trust for X-Forwarded-For). Never read X-Forwarded-For here without that
+    # check: anyone can send that header, and a new made-up IP each time escapes the limit.
+    return request.client.host if request.client else "unknown"
+
+
+def _enforce_rate_limit(request: Request, member_id: str) -> None:
+    """429 Too Many Requests when either bucket is empty (app/rate_limit.py)."""
+    try:
+        rate_limit.limits.check(_client_ip(request), member_id)
+    except rate_limit.RateLimited as limited:
+        # PRIVACY: WHICH limit, never the IP. An IP address is personal data (GDPR counts
+        # it), and the audit log is the long-lived one (M9 step 4a).
+        log_event(logger, "rate limited", logging.WARNING, member_id=member_id,
+                  limit=limited.limit, retry_after_s=limited.retry_after_s)
+        # CONCEPT (HTTP 429): "Too Many Requests". Retry-After says how many seconds to
+        # wait, so a well-behaved client waits instead of retrying at once.
+        raise HTTPException(
+            status_code=429,
+            detail="Too many messages. Please wait a moment and try again. "
+                   "If this is an emergency, call 911 or go to the nearest ER now.",
+            headers={"Retry-After": str(limited.retry_after_s)},
+        ) from None
+
+
 @app.post("/chat", response_model=ChatResponse)
-async def chat(body: ChatRequest, member_id: CurrentMember) -> ChatResponse:
+async def chat(body: ChatRequest, member_id: CurrentMember, request: Request) -> ChatResponse:
     request_id = _request_id()
     started = time.perf_counter()
 
@@ -196,6 +223,12 @@ async def chat(body: ChatRequest, member_id: CurrentMember) -> ChatResponse:
             conversation_id=body.conversation_id,
             request_id=request_id,
         )
+
+    # ---- M11 step 1: the RATE LIMIT, AFTER the emergency rules ----
+    # SAFETY: the rules cost nothing (no LLM), so a member who is over the limit and
+    # types "chest pain" still gets the 911 reply, never a 429. What's limited is the
+    # part that costs money: the classifier's CPU and, above all, the LLM.
+    _enforce_rate_limit(request, member_id)
 
     # ---- M6 step 3c: the CLASSIFIER, level 2 of the safety layer ----
     # Rules didn't fire. The classifier may still think it's a possible emergency
@@ -268,8 +301,10 @@ async def chat(body: ChatRequest, member_id: CurrentMember) -> ChatResponse:
 # graph resumes, code places the order (or not) and writes the reply.
 # Errors: 422 bad body, 401 no token, 409 nothing waiting with that action_id.
 @app.post("/chat/confirm", response_model=ChatResponse)
-async def confirm_action(body: ConfirmRequest, member_id: CurrentMember) -> ChatResponse:
+async def confirm_action(body: ConfirmRequest, member_id: CurrentMember, request: Request) -> ChatResponse:
     request_id = _request_id()
+    # No LLM here, but it PLACES ORDERS: the same buckets, so a script can't hammer it.
+    _enforce_rate_limit(request, member_id)
     result = await graph_agent.confirm(member_id, body.conversation_id, body.action_id, body.approve)
     # Audit log: WHO decided WHAT, by IDs only (no names, no card details).
     log_event(logger, "action answered", member_id=member_id, approve=body.approve,

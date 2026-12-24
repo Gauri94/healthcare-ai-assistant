@@ -64,6 +64,18 @@ class Settings(BaseSettings):
     # set it to 0 to turn the LLM off instantly without a code change.
     daily_llm_budget_usd: float = 0.50
 
+    # ---- M11 step 1: RATE LIMITS on /chat and /chat/confirm (app/rate_limit.py) ----
+    # burst = messages that may come at once; per_hour = how fast the allowance comes back.
+    # Per visitor IP: 10 at once, then 1 a minute, so at most about 70 replies (about $0.05)
+    # in the first hour. The $0.50 day then needs 10 or more visitors, not one script.
+    # Per member: twice that, because several visitors may share one demo login.
+    # PYTHON: gt=0 refuses 0 at startup. "0 per hour" would lock a key out for good
+    # after its burst; to switch the LLM off, DAILY_LLM_BUDGET_USD=0 is the kill switch.
+    rate_limit_ip_burst: int = Field(default=10, gt=0)
+    rate_limit_ip_per_hour: float = Field(default=60, gt=0)
+    rate_limit_member_burst: int = Field(default=20, gt=0)
+    rate_limit_member_per_hour: float = Field(default=120, gt=0)
+
     # ---- M9 step 4b: RETENTION (app/graph_agent.py, section 6) ----
     # A conversation's history (the member's words, tool results with claims and
     # balances, the replies) is DELETED after this many minutes without a message.

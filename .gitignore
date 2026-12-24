@@ -17,3 +17,6 @@ wheels/
 
 # Saved replies from golden set runs (scripts/run_golden_set.py): output, not source
 eval_runs/
+
+# Node packages for web/ (npm install recreates them from package-lock.json)
+node_modules/

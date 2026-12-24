@@ -1,0 +1,279 @@
+/* CONCEPT (CSS VARIABLES): colors and sizes are named once here and reused, so
+   the whole look changes in one place, the way plan_facts.py is one list. */
+:root {
+  --bg: #f4f6f8;
+  --surface: #ffffff;
+  --text: #1c2430;
+  --muted: #5d6877;
+  --border: #e2e6eb;
+  --primary: #0f6e6e;
+  --primary-soft: #e3f2f1;
+  --focus: #2f7cf6;
+  --radius: 14px;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 4px 16px rgba(16, 24, 40, 0.06);
+
+  color-scheme: light;
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+h1 {
+  font-size: 1.5rem;
+  line-height: 1.25;
+  margin: 0 0 0.5rem;
+}
+
+h2 {
+  font-size: 1rem;
+  margin: 1.5rem 0 0.5rem;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* Keyboard users see where they are; mouse clicks don't draw the ring. */
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ---- Top bar ---- */
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap; /* on a phone, the member and status move to a second line */
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding: 0.75rem 1.5rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-weight: 650;
+}
+
+.logo {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 8px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 550;
+}
+
+.link-button {
+  background: none;
+  border: none;
+  padding: 0.25rem 0.4rem;
+  border-radius: 6px;
+  color: var(--primary);
+  font-weight: 550;
+}
+
+.link-button:hover {
+  background: var(--primary-soft);
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 550;
+  background: #eef0f3;
+  color: var(--muted);
+}
+
+.dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status-ok {
+  background: #e4f5ea;
+  color: #1a7f3c;
+}
+
+.status-down {
+  background: #fde8e8;
+  color: #b42318;
+}
+
+.demo-banner {
+  margin: 0;
+  padding: 0.5rem 1.5rem;
+  text-align: center;
+  font-size: 0.85rem;
+  color: #6b4e00;
+  background: #fff6d6;
+  border-bottom: 1px solid #f3e3a8;
+}
+
+/* ---- Main card ---- */
+
+.content {
+  max-width: 46rem;
+  margin: 3rem auto;
+  padding: 0 1rem;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 2rem;
+}
+
+.muted {
+  color: var(--muted);
+  margin: 0;
+}
+
+/* ---- Member picker ---- */
+
+/* CONCEPT (CSS GRID): auto-fit makes as many 15rem columns as fit, so the cards
+   are 2 across on a laptop and 1 on a phone, with no media query. */
+.member-grid {
+  list-style: none;
+  padding: 0;
+  margin: 1.5rem 0 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.75rem;
+}
+
+.member-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.9rem 1rem;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  transition: border-color 120ms, box-shadow 120ms, transform 120ms;
+}
+
+.member-card:hover {
+  border-color: var(--primary);
+  box-shadow: var(--shadow);
+  transform: translateY(-1px);
+}
+
+.member-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.member-name {
+  font-weight: 650;
+}
+
+.member-role {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+/* ---- Avatars ---- */
+
+.avatar {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 50%;
+  font-weight: 700;
+}
+
+.avatar-large {
+  width: 2.75rem;
+  height: 2.75rem;
+  font-size: 1.1rem;
+}
+
+.avatar-small {
+  width: 1.75rem;
+  height: 1.75rem;
+  font-size: 0.8rem;
+}
+
+.tone-teal { background: #d7f0ee; color: #0f5f5c; }
+.tone-violet { background: #ebe4fb; color: #5b3aa8; }
+.tone-amber { background: #fbecd2; color: #8a5300; }
+.tone-blue { background: #dde9fb; color: #1d4f9c; }
+
+/* ---- Signed in ---- */
+
+.topics {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.topics li {
+  margin-bottom: 0.3rem;
+}
+
+@media (max-width: 480px) {
+  .topbar,
+  .demo-banner {
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+
+  .content {
+    margin-top: 1.5rem;
+  }
+
+  .card {
+    padding: 1.25rem;
+  }
+}
+
+.coming {
+  margin: 1.5rem 0 0;
+  padding: 0.75rem 1rem;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 550;
+}

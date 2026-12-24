@@ -1,0 +1,26 @@
+{
+  // TYPESCRIPT: tsc only CHECKS types here ("noEmit"). Vite turns .ts/.tsx into
+  // JavaScript itself, much faster, without checking anything. So `npm run build`
+  // runs tsc first: a type error stops the build instead of shipping.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "types": ["vite/client"],
+    "noEmit": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+
+    // TYPESCRIPT: "strict" turns on null checks: a value that may be null must be
+    // checked before use. Like Pylance in strict mode, but the build fails on it.
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true
+  },
+  "include": ["src", "vite.config.ts"]
+}

@@ -11,7 +11,7 @@ import logging
 import pytest
 from fastapi.testclient import TestClient
 
-from app import data
+from app import data, main
 from app.auth import FAKE_TOKENS
 from app.main import app
 from tests.conftest import ASHA, BEN, logged, text_reply, tool_reply
@@ -102,7 +102,10 @@ def test_health_needs_no_auth(client):
     assert client.get("/health").json() == {"status": "ok"}
 
 
-def test_root_redirects_to_docs(client):
+def test_root_redirects_to_docs_when_the_ui_isnt_built(client, monkeypatch, tmp_path):
+    # M13 step 6: with a built UI, "/" is the page (tests/test_web_serving.py). Pointed at
+    # an empty folder, so the result doesn't depend on whether web/dist exists here.
+    monkeypatch.setattr(main, "WEB_DIST", tmp_path)
     response = client.get("/", follow_redirects=False)
     assert response.status_code == 307
     assert response.headers["location"] == "/docs"

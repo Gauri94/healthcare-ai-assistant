@@ -161,3 +161,32 @@ test("switching member starts a clean chat", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Hi Ben, what can I help with?" })).toBeVisible();
   await expect(page.getByText("$850")).toHaveCount(0);
 });
+
+test("the page runs under its Content-Security-Policy, which blocks an injected script", async ({ page }) => {
+  // M13 step 6: the page comes from FastAPI with the policy in app/main.py.
+  const violations: string[] = [];
+  page.on("console", (message) => {
+    if (message.text().includes("Content Security Policy")) violations.push(message.text());
+  });
+  const pageResponse = await page.goto("/");
+  expect(pageResponse?.headers()["content-security-policy"]).toContain("script-src 'self'");
+
+  // The whole app works under it: bundle, styles, fetch to the API, citations.
+  await signIn(page, "Asha");
+  await page.getByRole("button", { name: "Do I need a referral to see a specialist?" }).click();
+  await expect(page.getByRole("link", { name: "Source 1" })).toBeVisible();
+  expect(violations).toEqual([]);
+
+  // SECURITY: and the policy is ENFORCED. An inline <script> added to the page, the way
+  // an XSS bug would add one, is refused by the browser: its code never runs.
+  const ran = await page.evaluate(() => {
+    const flag = window as unknown as { injected?: boolean };
+    flag.injected = false;
+    const script = document.createElement("script");
+    script.textContent = "window.injected = true";
+    document.body.append(script);
+    return flag.injected;
+  });
+  expect(ran).toBe(false);
+  await expect.poll(() => violations.length).toBeGreaterThan(0); // and the browser reports it
+});

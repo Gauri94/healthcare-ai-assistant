@@ -13,13 +13,15 @@ import contextlib
 import ipaddress
 import logging
 import os
+import pathlib
+import re
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Path, Request, Response
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from app import audit, graph_agent, llm_agent, policy_search, privacy, rate_limit, redaction
 from app.audit import log_event
@@ -175,13 +177,69 @@ async def tool_error_handler(request: Request, exc: ToolError) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
 
 
-# Opening the bare server URL (http://127.0.0.1:8000/) used to show
-# {"detail": "Not Found"} because no route matched "/". Send visitors to the docs.
-# include_in_schema=False keeps this helper route out of the /docs page itself.
+# ---- M13 step 6: the web UI, served by this same server ----
+# CONCEPT (ONE ORIGIN): `npm run build` in web/ writes the page to web/dist/: one
+# index.html and hashed files in assets/. Serving them from here puts the page and
+# the API on the SAME origin (scheme + host + port), so the browser needs no CORS rule.
+# SECURITY: that's why app/main.py has no CORSMiddleware: opening CORS would let other
+# websites' pages call this API from a visitor's browser.
+# PYTHON: pathlib.Path, not `Path`: that name is FastAPI's path-parameter helper here.
+WEB_DIST = pathlib.Path(__file__).resolve().parents[1] / "web" / "dist"
+
+# SECURITY (CONTENT-SECURITY-POLICY): the browser runs only scripts and styles from this
+# origin, and connects only back to it. The page draws model-written text, as text
+# (web/src/Chat.tsx), and this is the second wall: if a bug ever put that text into the
+# page as HTML, an injected <script> or onerror=... would still be refused, and nothing
+# could be sent to another site. It works because Vite's build has no inline code
+# (checked: index.html only links /assets files). The Playwright tests run the page
+# under this policy and fail on any violation.
+#   frame-ancestors 'none': no other site may show this page in a frame (clickjacking).
+#   base-uri 'none', object-src 'none': two classic ways around a policy, closed.
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+PAGE_HEADERS = {
+    "Content-Security-Policy": CONTENT_SECURITY_POLICY,
+    # CONCEPT (CACHE BUSTING): index.html keeps its name, so the browser must ask again
+    # each time ("no-cache" = check first). The asset names change with their content
+    # (index-BpzP19LQ.js), so those can be kept for a year: a new build has new names.
+    "Cache-Control": "no-cache",
+    "X-Content-Type-Options": "nosniff",  # a file is only what its Content-Type says
+    "Referrer-Policy": "no-referrer",
+}
+ASSET_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"}
+# SECURITY (PATH TRAVERSAL): an asset name is ASCII letters, digits, "_", "-" and ".",
+# never a slash or a backslash, and can't start with a dot. So "../../app/config.py"
+# can't name a file outside assets/: it's refused before the disk is touched. Vite's
+# names are flat, like index-BpzP19LQ.js.
+ASSET_NAME = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+
+
+# Without a build (developing the API alone, or the tests), the bare URL still goes to
+# the API docs, as it did before the UI existed.
+# include_in_schema=False keeps these helper routes out of the /docs page itself.
 # CONCEPT (HTTP): a 307 redirect tells the browser "go to this other URL instead".
-@app.get("/", include_in_schema=False)
-async def root() -> RedirectResponse:
+# WEB_DIST is read at REQUEST time, not at import, so a test can point it at a folder of
+# its own (tests/test_web_serving.py).
+# HEAD too: uptime monitors and some proxies check a page with HEAD (the headers, no
+# body). @app.get alone answers it 405 (measured with curl -I on the image).
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False, response_model=None)
+async def root() -> FileResponse | RedirectResponse:
+    index = WEB_DIST / "index.html"
+    if index.is_file():
+        return FileResponse(index, headers=PAGE_HEADERS)
     return RedirectResponse(url="/docs")
+
+
+@app.api_route("/assets/{name}", methods=["GET", "HEAD"], include_in_schema=False)
+async def web_asset(name: str) -> FileResponse:
+    asset = WEB_DIST / "assets" / name
+    if not ASSET_NAME.fullmatch(name) or not asset.is_file():
+        raise HTTPException(status_code=404, detail="Not Found")
+    # FileResponse sets Content-Type from the extension: .js -> text/javascript.
+    return FileResponse(asset, headers=ASSET_HEADERS)
 
 
 # PYTHON: @app.get("/health") is a DECORATOR. It registers the function below as

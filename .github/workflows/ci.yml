@@ -1,4 +1,4 @@
-# Runs on every pull request and every push to main. Three jobs run side by side; if one
+# Runs on every pull request and every push to main. Four jobs run side by side; if one
 # fails, the change is marked red.
 #
 # Nothing here calls the real model, so it costs nothing and needs no API key. The golden
@@ -74,6 +74,56 @@ jobs:
         if: ${{ !cancelled() }}
         run: uv run --locked python -m scripts.eval_gate
 
+  # M13 step 6: the web page. Types, unit tests, then the browser tests against the real
+  # server with the fake model (scripts/e2e_server.py): $0 and no key, like the rest.
+  web:
+    name: Web UI (types, unit and browser tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "26.5.0"  # the same as on the laptop and in the Dockerfile
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # The browser tests start the Python app, so it needs uv and the embedding model too.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.11.21"
+          enable-cache: true
+      - name: Keep the embedding model between runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/fastembed
+          key: fastembed-${{ hashFiles('app/embeddings.py') }}
+      - name: Install exactly what the lock files say
+        run: |
+          npm ci
+          uv sync --locked
+      - name: Unit tests (Vitest)
+        run: npm test
+      - name: Install the browser
+        # --with-deps: also the system libraries Chromium needs on Ubuntu.
+        run: npx playwright install --with-deps chromium
+      - name: Browser tests (Playwright)
+        # npm run e2e type-checks and builds the page first, then tests that build.
+        run: npm run e2e
+      - name: Keep the traces of failed browser tests
+        # A trace replays every step of a failed test: the page, the clicks, the network.
+        # Made-up members only, so nothing private is in it. Kept 7 days.
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: playwright-traces
+          path: web/test-results/
+          retention-days: 7
+
   image:
     name: Build and try the image
     runs-on: ubuntu-latest
@@ -101,7 +151,7 @@ jobs:
       # digest: a tag can be moved to other bytes later, a digest can't.
       # Built on GitHub's amd64 machines, which is what Azure runs. An image built on an
       # Apple Silicon Mac is arm64 and wouldn't start there.
-      # Deploy only a digest from a run where all three jobs are green.
+      # Deploy only a digest from a run where all four jobs are green.
       - name: Publish the tested image (pushes to main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:

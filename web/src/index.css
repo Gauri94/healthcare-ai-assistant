@@ -458,6 +458,54 @@ button {
   font-weight: 600;
 }
 
+/* ---- Confirming an order (M13 step 4) ---- */
+
+.action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  white-space: normal;
+}
+
+.action-buttons button {
+  padding: 0.5rem 1rem;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 600;
+}
+
+.action-buttons .confirm {
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.action-buttons .confirm:hover:not(:disabled) {
+  background: #0a4f4f;
+}
+
+.action-buttons .cancel {
+  border: 1px solid #c3cbd3;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.action-buttons .cancel:hover:not(:disabled) {
+  border-color: var(--text);
+}
+
+.action-buttons button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* The status line that replaces the buttons once there's an answer. */
+.meta.action-ordered {
+  color: #1d6b3a;
+  font-weight: 600;
+}
+
 @media (max-width: 480px) {
   .topbar,
   .demo-banner {

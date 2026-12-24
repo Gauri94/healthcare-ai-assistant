@@ -109,6 +109,13 @@ function errorText(status: number, body: unknown): string {
   if (status === 502 || status === 503) {
     return UNREACHABLE;
   }
+  // Every 404 from our API carries a "detail" (FastAPI's own, or a tool's "No claim
+  // found"), handled above. A 404 WITHOUT one came from the web server in front:
+  // in development, a Vite server running without its proxy (it can lose it when
+  // vite.config.ts changes under it, for example during a git switch).
+  if (status === 404) {
+    return "The page couldn't reach the API. If you're developing, restart the dev server (npm run dev in web/).";
+  }
   return `Something went wrong on the server (HTTP ${status}). Please try again.`;
 }
 

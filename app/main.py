@@ -10,7 +10,9 @@ This is why all the M1 rules matter: one blocking call here stalls EVERYONE.
 
 import asyncio
 import contextlib
+import ipaddress
 import logging
+import os
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -41,6 +43,8 @@ logger = logging.getLogger(__name__)
 # into an `async with`-style context manager, which is what FastAPI expects.
 @asynccontextmanager
 async def lifespan(fastapi_app: FastAPI) -> AsyncGenerator[None]:
+    # M11 step 2: refuse a proxy setting that would let anyone pick their own IP.
+    check_proxy_trust(os.environ.get("FORWARDED_ALLOW_IPS"))
     # M6: load the emergency classifier ONCE, before the first request.
     #   - FAIL FAST: if the model file is missing, the server refuses to start with
     #     a clear message. Much better than discovering it on a member's chat, or
@@ -77,18 +81,80 @@ app = FastAPI(
 )
 
 
+# ---- M11 step 2: BEHIND A PROXY ----
+# CONCEPT (REVERSE PROXY): a host never lets visitors reach the container directly. Its
+# proxy takes the HTTPS connection and opens a new one to us, so the address we see
+# (request.client) is the PROXY's, the same for every visitor. Measured in
+# tests/test_production.py: with that, visitor 2 got a 429 because visitor 1 had used
+# the one shared bucket. The proxy puts the real address in a header instead:
+#     X-Forwarded-For: <what the visitor sent, if anything>, <the visitor's real IP>
+# Each proxy APPENDS, so only the right end is written by someone we trust.
+#
+# Uvicorn reads that header, but only from connections whose address is in
+# FORWARDED_ALLOW_IPS (default 127.0.0.1,::1). It walks the list from the RIGHT and
+# takes the first address that isn't a trusted proxy: the visitor, however much they
+# made up to the left. The value is the host's proxy range, set when deploying (step 3).
+#
+# SECURITY: FORWARDED_ALLOW_IPS="*" is the setting many guides show, and it's the trap.
+# When every address is trusted, uvicorn takes the LEFT end: the part the visitor wrote.
+# Then "X-Forwarded-For: <a new made-up IP>" on every request is a fresh rate-limit
+# bucket every time (measured: 5 of 5 got through a limit of 2). So the server refuses
+# to start with it. "0.0.0.0/0" or "::/0" trusts every address too, and is refused the
+# same way. (A --forwarded-allow-ips flag on the command line isn't seen here: the env
+# variable is the supported way to set it for this app, as the Dockerfile says.)
+def check_proxy_trust(value: str | None) -> None:
+    """Raise if FORWARDED_ALLOW_IPS trusts every address, so the server doesn't start."""
+    if value is None:
+        return                                # uvicorn's default: only this machine
+    for entry in (part.strip() for part in value.split(",")):
+        if entry == "*" or _is_every_address(entry):
+            # Our log formatter keeps an exception's type, not its message (app/audit.py),
+            # so the reason goes in a fixed log line of its own first.
+            log_event(logger, "refusing to start: FORWARDED_ALLOW_IPS trusts every address, "
+                              "set it to the host's proxy range", logging.ERROR)
+            raise RuntimeError("FORWARDED_ALLOW_IPS trusts every address, so any visitor could "
+                               "write their own IP in X-Forwarded-For and escape the rate limits.")
+
+
+def _is_every_address(entry: str) -> bool:
+    try:
+        return ipaddress.ip_network(entry, strict=False).prefixlen == 0
+    except ValueError:
+        return False                          # a name, not an address: uvicorn compares it as text
+
+
+def _route_template(request: Request) -> str:
+    # The matched route's TEMPLATE ("/me/claims/{claim_id}"), set on the request by the
+    # router. None for a path no route matched (a scanner trying /wp-admin): that path
+    # is text a stranger chose, so it isn't logged either.
+    route = request.scope.get("route")
+    return getattr(route, "path", None) or "unmatched"
+
+
 # CONCEPT (FastAPI): a MIDDLEWARE wraps every request: code before call_next runs
 # before the endpoint, code after it runs on the way out. Here (M9 step 4a): give
 # the request an ID, so every log line it causes carries the same ID (app/audit.py),
 # and return the ID in the X-Request-ID header.
+# M11 step 2: it also writes the one "request" line that replaces uvicorn's access log
+# (app/audit.py explains why): method, route template, status, time. Never the IP.
 @app.middleware("http")
 async def request_id_middleware(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     request_id = audit.new_request_id()
     token = audit.request_id_var.set(request_id)
+    started = time.perf_counter()
+    # If the endpoint crashes, call_next raises and Starlette answers 500 after us.
+    status = 500
     try:
         response = await call_next(request)
+        status = response.status_code
     finally:
+        # /health is skipped: the container's health check calls it every 30 s, which
+        # would be 2,880 identical lines a day.
+        if request.url.path != "/health":
+            # Logged BEFORE the reset, so the line carries this request's ID.
+            log_event(logger, "request", method=request.method, route=_route_template(request),
+                      status=status, duration_ms=round(1000 * (time.perf_counter() - started)))
         audit.request_id_var.reset(token)  # the next request mustn't see this ID
     response.headers["X-Request-ID"] = request_id
     return response
@@ -170,10 +236,10 @@ async def coverage(
 # validate it with Pydantic. Bad input (empty message, too long, unknown fields
 # like member_id) -> automatic 422 with details, and this function never runs.
 def _client_ip(request: Request) -> str:
-    # SECURITY: request.client is the TCP connection's other end. Behind a hosting proxy
-    # that's the PROXY, so every visitor would share one bucket (step 2 tells uvicorn which
-    # proxy to trust for X-Forwarded-For). Never read X-Forwarded-For here without that
-    # check: anyone can send that header, and a new made-up IP each time escapes the limit.
+    # SECURITY: request.client is the TCP connection's other end. Behind a trusted proxy,
+    # uvicorn has already replaced it with the visitor's address from X-Forwarded-For
+    # (see "BEHIND A PROXY" above). Never read X-Forwarded-For here ourselves: anyone can
+    # send that header, and a new made-up IP each time escapes the limit.
     return request.client.host if request.client else "unknown"
 
 

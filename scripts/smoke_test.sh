@@ -73,3 +73,20 @@ for name, passed in checks.items():
     print("PASS" if passed else "FAIL", name)
 raise SystemExit(0 if all(checks.values()) else 1)
 PY
+
+# M11 step 2: what the container WROTE while answering. The questions above came from
+# 127.0.0.1 and asked for claim C-1001; uvicorn's old access log would have written both.
+logs="$(docker logs "$NAME" 2>&1)"
+fail() { echo "FAIL $1"; exit 1; }
+if grep -q "127.0.0.1:" <<<"$logs"; then fail "no client IP in the logs"; fi
+echo "PASS no client IP in the logs"
+if grep -q "C-1001" <<<"$logs"; then fail "no claim ID in the logs"; fi
+echo "PASS no claim ID in the logs"
+grep -q '"route": "/me/claims/{claim_id}"' <<<"$logs" || fail "a request line names the route"
+echo "PASS a request line names the route, not the path"
+# stdout only: that's where the app logs. Native code writes its own warnings straight to
+# stderr, outside Python's logging (onnxruntime did, the first time this ran), so stderr
+# can't be all JSON. It IS covered by the IP and claim checks above.
+python3 -c 'import json, sys; [json.loads(line) for line in sys.stdin if line.strip()]' \
+  <<<"$(docker logs "$NAME" 2>/dev/null)" || fail "every app log line is JSON"
+echo "PASS every app log line (stdout) is JSON"

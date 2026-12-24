@@ -40,6 +40,8 @@ done
 docker exec -i "$NAME" python - <<'PY'
 import json
 import os
+import re
+import shutil
 import urllib.error
 import urllib.request
 
@@ -55,7 +57,16 @@ def ask(path, token=None, body=None):
         return error.code, json.load(error)
 
 
+def fetch(path):
+    """For the web page (M13 step 6): the status, the headers and the text, not JSON."""
+    with urllib.request.urlopen(f"http://127.0.0.1:8000{path}", timeout=20) as response:
+        return response.status, response.headers, response.read().decode()
+
+
 asha, ben = "token-asha", "token-ben"
+page_status, page_headers, page = fetch("/")
+script = re.search(r'src="(/assets/[^"]+\.js)"', page)
+script_status, script_headers, _ = fetch(script[1]) if script else (None, {}, "")
 emergency = ask("/chat", asha, {"message": "I have crushing chest pain"})
 policy = ask("/chat", asha, {"message": "Is LASIK covered?"})
 checks = {
@@ -68,6 +79,13 @@ checks = {
     "not running as root": os.getuid() != 0,
     "no key file in the image": not os.path.exists("/srv/.env"),
     "no eval data in the image": not os.path.exists("/srv/data/golden_set.jsonl"),
+    # M13 step 6: the page is in the image and served with its policy, by the app itself.
+    "the page is served at /": page_status == 200 and '<div id="root">' in page,
+    "the page has its security policy": "script-src 'self'" in (page_headers["Content-Security-Policy"] or ""),
+    "the page's script is served": script_status == 200
+                                   and script_headers["Content-Type"].startswith("text/javascript"),
+    # Node.js built the page in an earlier stage and stayed there.
+    "no Node.js in the image": shutil.which("node") is None and not os.path.exists("/srv/web/node_modules"),
 }
 for name, passed in checks.items():
     print("PASS" if passed else "FAIL", name)

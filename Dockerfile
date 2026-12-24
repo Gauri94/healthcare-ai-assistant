@@ -1,15 +1,30 @@
-# Packs the API into one image that runs the same on a laptop, in CI and in the cloud.
+# Packs the API and its web page into one image that runs the same on a laptop, in CI and in the cloud.
 #
 #   docker build -t healthcare-ai-assistant .
 #   docker run --rm -p 127.0.0.1:8000:8000 --env-file .env healthcare-ai-assistant
+#   then open http://127.0.0.1:8000 (the page) or http://127.0.0.1:8000/docs (the API)
 #
 # Without --env-file it still works: no key means the rule-based fallback answers.
 #
-# CONCEPT (MULTI-STAGE BUILD): the first stage has the tools for installing. The second
-# stage copies only the result, so the image that runs has no installer in it: a smaller
-# download and less for an attacker to use.
+# CONCEPT (MULTI-STAGE BUILD): the first stages have the tools for building and installing.
+# The last stage copies only the results, so the image that runs has no installer in it:
+# a smaller download and less for an attacker to use. Node.js builds the page and stays
+# behind: the running image has no Node, no npm and no node_modules, only the built files.
 
-# ---- Stage 1: install ----
+# ---- Stage 1: build the web page (M13 step 6) ----
+# The same Node version as on the laptop and in CI.
+FROM node:26.5.0-slim AS web
+WORKDIR /web
+# LAYER CACHE again: the packages change rarely, the page's code often.
+# npm ci: install EXACTLY package-lock.json, and stop if it doesn't match package.json.
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY web/index.html web/tsconfig.json web/vite.config.ts ./
+COPY web/src src
+# `npm run build` type-checks first (strict): a type error stops the image build.
+RUN npm run build
+
+# ---- Stage 2: install ----
 FROM python:3.12-slim AS build
 
 # The same uv version that wrote uv.lock.
@@ -32,7 +47,7 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev
 COPY app/__init__.py app/embeddings.py app/
 RUN .venv/bin/python -c "from app.embeddings import embed_passages; embed_passages(['warm up'])"
 
-# ---- Stage 2: run ----
+# ---- Stage 3: run ----
 FROM python:3.12-slim
 
 # SECURITY: not root. If someone breaks into the app, they get a user who owns nothing.
@@ -47,6 +62,8 @@ COPY app app
 COPY models models
 COPY data/payer data/payer
 COPY data/policies data/policies
+# The built page only: index.html and the hashed files in assets/ (app/main.py serves them).
+COPY --from=web /web/dist web/dist
 
 # PYTHONUNBUFFERED: log lines appear at once, so the last ones aren't lost in a crash.
 # HF_HUB_OFFLINE: the model is already here; never contact Hugging Face while running.

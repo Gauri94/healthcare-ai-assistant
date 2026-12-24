@@ -8,6 +8,15 @@
 !models
 !data/payer
 !data/policies
+# M13 step 6: what the page's build needs, and nothing else from web/ (no node_modules,
+# no dist from the laptop, no tests).
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/tsconfig.json
+!web/vite.config.ts
+!web/src
+**/*.test.ts
 **/__pycache__
 **/.DS_Store
 **/.env*

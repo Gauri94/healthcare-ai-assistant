@@ -64,4 +64,11 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 \
 # ONE worker on purpose: conversations and today's spend live in this process's memory. A
 # second worker would have its own budget and wouldn't know the conversation. More than one
 # needs a shared store first, such as Redis.
+#
+# M11 step 2, BEHIND A HOST'S PROXY: set FORWARDED_ALLOW_IPS to the proxy's address range
+# when deploying (docker run -e FORWARDED_ALLOW_IPS=10.0.0.0/8 ...). Then uvicorn takes the
+# visitor's IP from X-Forwarded-For, and each visitor gets their own rate-limit bucket.
+# Unset, only 127.0.0.1 is trusted, and every visitor shares the proxy's one bucket.
+# "*" is refused at startup: it lets visitors make up their own IP (app/main.py).
+# No --no-access-log flag needed: app/audit.py switches uvicorn's access log off in code.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -31,11 +31,29 @@ SECURITY (what may be in a log). Logs get copied to more places than the databas
     the LLM provider doesn't need it; our own audit trail does (who did what, when;
     HIPAA asks for audit controls). Access to the logs is the control there.
 
-KNOWN LIMITS: only our app's loggers use this format. Uvicorn's own access log
-("POST /chat 200") and its traceback log keep their format, and an access log line
-for GET /me/claims/C-1005 contains the claim ID. Deploying (M11) would route those
-through the same formatter. How long logs are KEPT is set where they're stored,
-not here (step 4b).
+UVICORN'S OWN LOGS (M11 step 2). Until then uvicorn wrote two kinds of plain-text lines:
+  - the ACCESS LOG, one line per request:
+        INFO:     203.0.113.7:58492 - "GET /me/claims/C-1005 HTTP/1.1" 200 OK
+    That's the visitor's IP (personal data) and a claim ID, on every request.
+  - "Exception in ASGI application" plus a full traceback, whose last line is the
+    exception's MESSAGE, e.g. KeyError: 'Meera Rao'.
+configure() now switches the access log off and sends uvicorn's other lines through
+the JSON formatter below, so a crash is logged as {"error": "KeyError", "where": ...}.
+In place of the access log, main.py's middleware writes one "request" line per request:
+    {"event": "request", "method": "GET", "route": "/me/claims/{claim_id}", "status": 200, ...}
+The route TEMPLATE, not the path: no claim ID, and a scanner's made-up path is just
+"unmatched". No IP. It's done in code, not with uvicorn's --no-access-log flag, so it
+holds however the server is started (uvicorn, fastapi dev, a host's own command).
+
+KNOWN LIMITS (found running the real server and image):
+  - If the app fails to START, Starlette hands uvicorn the whole traceback as text, so
+    that one line has the exception's message. No member data exists before the first
+    request, and our own startup errors are fixed text.
+  - Native code (onnxruntime's C++ core) writes its own warnings straight to stderr,
+    outside Python's logging. So stdout is all JSON, stderr may not be. The Docker smoke
+    test checks both for IPs and claim IDs.
+
+How long logs are KEPT is set where they're stored, not here (step 4b).
 
 For interviews: "Logs are structured JSON with a request ID carried in a context
 variable, so one ID ties together everything a request did. Field names are
@@ -64,6 +82,7 @@ FIELDS = frozenset({
     "max_tokens", "kept_any",           # a cut-off reply: the cap, and true/false
     "approve", "action_id",             # the confirm endpoint
     "limit", "retry_after_s",           # M11: which rate limit refused ("ip"/"member"), never the IP
+    "method", "route", "status",        # M11 step 2: the request line; the route TEMPLATE, not the path
     "cost_usd", "duration_ms",
 })
 
@@ -134,3 +153,16 @@ def configure() -> None:
     root.setLevel(logging.INFO)
     # Wraps the ORIGINAL factory, so calling configure() twice doesn't stamp twice.
     logging.setLogRecordFactory(_record_with_request_id)
+
+    # M11 step 2: uvicorn sets up its own loggers (with their own plain-text handlers)
+    # BEFORE it imports the app, so this runs after that and can undo it.
+    # PRIVACY: the access log writes the visitor's IP and the full path (claim IDs).
+    # disabled = True drops its records before any handler sees them.
+    logging.getLogger("uvicorn.access").disabled = True
+    # The rest ("Started server process", "Exception in ASGI application" + traceback)
+    # loses its own handler and goes up to the root handler above: JSON, and an
+    # exception by type and place, never its message.
+    for name in ("uvicorn", "uvicorn.error"):
+        uvicorn_logger = logging.getLogger(name)
+        uvicorn_logger.handlers.clear()
+        uvicorn_logger.propagate = True

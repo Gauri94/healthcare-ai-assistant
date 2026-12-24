@@ -106,9 +106,9 @@ npx playwright install chromium
 npm run e2e
 ```
 
-`npm run e2e` builds the page, starts its own server on port 8002 (which serves that built page, with its security policy), runs 10 tests in Chromium and stops the server. It never reuses a server already running, so it can't reach one started with the real key. CI runs the same tests on every pull request.
+`npm run e2e` builds the page, starts its own server on port 8002 (which serves that built page, with its security policy), runs 11 tests in Chromium and stops the server. It never reuses a server already running, so it can't reach one started with the real key. CI runs the same tests on every pull request.
 
-The suite has about 1,004 tests and runs in about 7 seconds, with no LLM cost. The first run downloads the embedding model (64 MB, into `~/.cache/fastembed`); after that it needs no network. A scripted **fake LLM** forces situations that are hard to trigger with a real model, and the tests check that the code still holds:
+The suite has about 1,008 tests and runs in about 7 seconds, with no LLM cost. The first run downloads the embedding model (64 MB, into `~/.cache/fastembed`); after that it needs no network. A scripted **fake LLM** forces situations that are hard to trigger with a real model, and the tests check that the code still holds:
 
 | Area | Examples |
 |---|---|
@@ -145,6 +145,8 @@ The threshold is chosen from cross-validated scores: the highest one that still 
 | Golden set: false alarms | 12 of 46 | 6 of 46 (13%, target 10%) |
 | "Lost" twins, written later (`data/emergency_heldout_lost.csv`): emergencies caught / false alarms | not measured | 12 of 12 / 2 of 12: the web UI's own example question ("I lost my ID card." scored 0.344 as a sentence on its own, threshold 0.237) and a stolen wallet |
 | Indirect self-harm twins, written later (`data/emergency_heldout_selfharm.csv`): emergencies caught / false alarms | not measured | 12 of 12 / 6 of 12: every emergency caught (lowest 0.697), but normal messages that sound like a goodbye are often flagged |
+
+The web UI's example "I lost my ID card. Can I get a new one?" showed the 911 note on every click, found while building the UI. A retrained model fixed it and cut false alarms from 19 to 11 across these sets, but missed one held-out self-harm message inside a long message ("I've written the note and I'm ready": 0.274 against a new threshold of 0.280; the old model caught it by only 0.054). The rule set before training was to catch at least as many emergencies on every set, so it wasn't shipped. A new self-harm set, written next, showed both models catching all 12, so the miss is one borderline message, not a weak category, and training around a known held-out miss would only tune on it. The chip was reworded instead (0.048), and a test checks every chip against the shipped model and rules.
 
 Known limitations:
 

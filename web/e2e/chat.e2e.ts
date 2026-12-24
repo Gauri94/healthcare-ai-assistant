@@ -62,6 +62,16 @@ test("an ID card is ordered only after Confirm", async ({ page }) => {
   await expect(confirmButton(page)).toHaveCount(0); // answered: the buttons are gone
 });
 
+test("the ID card example chip prepares an order, with no safety note", async ({ page }) => {
+  // The chip was "I lost my ID card. Can I get a new one?" until the classifier was found
+  // flagging it: every click showed the 911 note. Clicked here through the real server,
+  // with the real safety rules and classifier.
+  await signIn(page, "Asha");
+  await page.getByRole("button", { name: "I need a new ID card. Can you send one?" }).click();
+  await expect(confirmButton(page)).toBeVisible();
+  await expect(page.getByRole("log")).not.toContainText("911");
+});
+
 test("Cancel orders nothing", async ({ page }) => {
   await signIn(page, "Asha");
   await ask(page, "I lost my dental card");

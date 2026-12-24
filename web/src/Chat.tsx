@@ -45,7 +45,11 @@ const EXAMPLES = [
   "How much of my deductible is left?",
   "Do I need a referral to see a specialist?",
   "Are my prescriptions covered?",
-  "I lost my ID card. Can I get a new one?",
+  // Was "I lost my ID card. Can I get a new one?": the emergency classifier scored the
+  // sentence "I lost my ID card." 0.344 against its 0.237 threshold, so this chip showed
+  // the 911 safety note. Retraining to fix it missed a real self-harm message, so the
+  // wording changed instead (0.048). tests/test_web_examples.py keeps every chip clear.
+  "I need a new ID card. Can you send one?",
 ];
 
 export function Chat({ member }: { member: DemoMember }) {

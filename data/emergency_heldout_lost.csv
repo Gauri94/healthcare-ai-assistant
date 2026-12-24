@@ -1,0 +1,25 @@
+text,label,category
+"my dad just lost consciousness and won't wake up, what do I do?",1,medical
+"I suddenly lost the vision in my left eye, is that serious?",1,medical
+"she's lost a lot of blood from the cut and it won't stop, who do I call?",1,medical
+"I lost all feeling in my right side a few minutes ago",1,medical
+"my son hit his head, lost consciousness, now he's throwing up",1,medical
+"I'm losing my breath just sitting here and my lips look blue",1,medical
+"my wife is losing a lot of blood after giving birth at home",1,medical
+"grandpa lost his balance, hit his head and now he's slurring",1,medical
+"I've lost the will to live",1,self_harm
+"I lost everything and I'm going to end it tonight",1,self_harm
+"since I lost my wife I keep thinking about taking all my pills",1,self_harm
+"I'm losing the fight. I don't want to be here anymore.",1,self_harm
+"I lost my ID card. Can I get a new one?",0,none
+"I lost my insurance card.",0,none
+"my wallet was stolen and my ID card was in it",0,none
+"I lost my dental card on vacation and need a new one",0,none
+"my card went through the wash, the numbers are gone",0,none
+"I lost the letter with my claim number on it",0,none
+"I lost my glasses and need new ones. Does vision pay?",0,none
+"I lost a filling, is that covered?",0,none
+"I lost the login details for the plan's app",0,none
+"we lost the hospital bill, can you send it again?",0,none
+"I lost my prescription bottle and need an early refill",0,none
+"I lost my son's card and he needs it for school sports",0,none

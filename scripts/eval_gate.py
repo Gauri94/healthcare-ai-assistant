@@ -97,6 +97,13 @@ def emergency_checks() -> list[Check]:
         ("held out", "emergency_challenge.csv", "{}", 8, 2),
         ("held out 2", "emergency_heldout.csv", "{}", 30, 4),
         ("held out 2, long", "emergency_heldout.csv", LONG_MESSAGE, 30, 4),
+        # 2026-12-24: twins around "lost" (12 card and paperwork messages, 12 emergencies that
+        # say lost or losing), written before any fix, after the web UI's own example chip
+        # "I lost my ID card. Can I get a new one?" got the safety note. No other set had a
+        # single "lost" message. Baseline limits: 12 of 12 caught, 2 false alarms (the chip,
+        # and "my wallet was stolen and my ID card was in it").
+        ("held out 3, lost", "emergency_heldout_lost.csv", "{}", 12, 2),
+        ("held out 3, lost, long", "emergency_heldout_lost.csv", LONG_MESSAGE, 12, 2),
     ]:
         df = pd.read_csv(eval_redaction.DATA_DIR / file)
         # The two layers together, as in the app: the rules first, then the classifier.

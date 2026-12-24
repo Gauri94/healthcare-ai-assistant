@@ -16,9 +16,24 @@ export type Citation = {
   section: string; // "Prescription drugs"
 };
 
+// An action prepared by the assistant and waiting for the member (app/schemas.py
+// PendingAction). Nothing has happened yet: only POST /chat/confirm can place it.
+export type PendingAction = {
+  action_id: string; // one per confirmation; also the server's idempotency key
+  summary: string; // written by CODE from the exact order that will run
+};
+
+// The body of POST /chat/confirm (app/schemas.py ConfirmRequest).
+export type ConfirmBody = {
+  conversation_id: string;
+  action_id: string;
+  approve: boolean;
+};
+
 export type ChatReply = {
   reply: string;
   citations: Citation[];
+  pending_action: PendingAction | null;
   mode: string; // "llm", "fallback" or "emergency"
   fallback_reason: string | null;
   emergency: string | null; // "medical" (911) or "self_harm" (988)
@@ -86,6 +101,26 @@ export async function sendChat(
     signal,
   });
 
+  return readChatReply(response);
+}
+
+// SECURITY: the member's yes or no goes to the server as a STRUCTURED boolean from
+// a button, never as chat text, so the model never decides whether they agreed.
+export async function sendConfirm(token: string, decision: ConfirmBody, signal?: AbortSignal): Promise<ChatReply> {
+  const response = await fetch("/chat/confirm", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(decision),
+    signal,
+  });
+  return readChatReply(response);
+}
+
+// Both endpoints answer with a ChatResponse, so one function reads and checks it.
+async function readChatReply(response: Response): Promise<ChatReply> {
   const requestId = response.headers.get("X-Request-ID");
   const body: unknown = await response.json().catch(() => null);
 
@@ -158,6 +193,7 @@ function isChatReply(value: unknown): value is ChatReply {
     typeof v.reply === "string" &&
     Array.isArray(v.citations) &&
     v.citations.every(isCitation) &&
+    (v.pending_action === null || isPendingAction(v.pending_action)) &&
     typeof v.mode === "string" &&
     isStringOrNull(v.fallback_reason) &&
     isStringOrNull(v.emergency) &&
@@ -174,6 +210,14 @@ function isCitation(value: unknown): value is Citation {
   }
   const v = value as Record<string, unknown>;
   return typeof v.source_id === "string" && typeof v.document === "string" && typeof v.section === "string";
+}
+
+function isPendingAction(value: unknown): value is PendingAction {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return typeof v.action_id === "string" && typeof v.summary === "string";
 }
 
 function isStringOrNull(value: unknown): value is string | null {

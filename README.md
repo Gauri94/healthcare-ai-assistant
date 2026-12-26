@@ -183,10 +183,17 @@ Known limitations:
 
 | # | Milestone | What it adds |
 |---|---|---|
-| M4 | Streaming | Token-by-token replies over Server-Sent Events |
+| M4 | Streaming | Token-by-token replies over Server-Sent Events. The hard part is safety: redaction, citation checks and the medical-advice check run on the whole reply, so streaming text early could show something unchecked. A cheaper first step: stream progress events only ("Searching your plan…") and send the checked answer whole |
 | M7 | Router | TF-IDF + logistic regression, macro-F1, calibration, clarify below a confidence threshold |
 | M7+ | Router bake-off | Fine-tune DistilBERT in PyTorch and compare with M7 on macro-F1, latency and cost |
 | — | Conversation summaries | Summarize older turns instead of dropping them |
+| M14 | Observability | Today: JSON logs with a request ID, cost, tools and timing per chat. Planned, about 3 sessions: (1) OpenTelemetry spans for each step of a chat (emergency check, retrieval, each LLM call with tokens and cost, tools, guardrails), with IDs, counts and timings but never member text; (2) the spans in Azure Application Insights, created by the deploy script with a daily data cap, plus one KQL query and one alert; (3) LangSmith for the LangGraph agent, with inputs and outputs hidden by default. Langfuse is the open-source, self-hosted alternative and accepts the same OpenTelemetry spans |
+
+**To do before 2026-01-25,** when the Azure free account's 30 days end:
+
+- [ ] `scripts/deploy_azure.sh down` (deletes the resource group and everything in it)
+- [ ] Delete the `azure-demo` key on OpenRouter
+- [ ] Change the Live demo section to past tense
 
 How the milestones map to interview topics:
 

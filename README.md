@@ -8,7 +8,7 @@ The core design rule is: **the LLM handles language, and plain code handles fact
 
 A hosted demo runs on Azure Container Apps until about 2026-01-25: https://healthcare-demo.victorioustree-d68d127a.centralindia.azurecontainerapps.io
 
-Pick a demo member and ask a question. All data is synthetic. The first visit after a quiet period takes about a minute while the app starts and loads its models. Until a capped demo key is added, replies come from the built-in rules, not the LLM.
+Pick a demo member and ask a question. All data is synthetic. The first visit after a quiet period takes about a minute while the app starts and loads its models. It uses its own OpenRouter key with a $2 credit limit; past that, or past the app's $0.50 daily cap, it falls back to the built-in rules.
 
 ## Run it
 

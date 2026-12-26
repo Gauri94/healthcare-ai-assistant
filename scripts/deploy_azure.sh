@@ -10,7 +10,7 @@
 #
 # CONCEPT (ONE RESOURCE GROUP): every Azure resource for the demo lives in one group, so
 # "down" removes all of it in one command and nothing is left behind that keeps costing.
-# The free account's 30 days end about 2026-01-25: run "down" before then.
+# The free account's 30 days end about 2027-01-25: run "down" before then.
 #
 # CONCEPT (DEPLOY A DIGEST, NOT A TAG): IMAGE names the exact bytes CI built, smoke-tested
 # and published (the run summary shows the digest). A tag can be moved to other bytes later;
@@ -54,7 +54,7 @@ up() {
   az provider register --namespace Microsoft.App --wait
 
   az group create -n "$RG" -l "$LOCATION" \
-    --tags purpose=interview-demo delete-by=2026-01-25 -o none
+    --tags purpose=interview-demo delete-by=2027-01-25 -o none
 
   # CONCEPT (ENVIRONMENT): the shared space apps run in. "--logs-destination none": no Log
   # Analytics workspace (nothing stored, nothing billed). Live logs still work:
